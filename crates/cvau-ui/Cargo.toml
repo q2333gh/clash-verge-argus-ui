@@ -1,6 +1,6 @@
 [package]
 name = "cvau-ui"
-description = "Clash Verge × Argus UI — GPUI 页/主题/导航骨架（不 vendoring Argus 源码）"
+description = "Clash Verge × Argus UI — GPUI 页/主题/导航/区域/虚拟表（不 vendoring Argus 源码）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,4 @@ rust-version.workspace = true
 
 [dependencies]
 cvau-host.workspace = true
+gpui.workspace = true

@@ -14,9 +14,13 @@ fmt:
 check:
     powershell -NoProfile -File scripts/check.ps1
 
-# 跑 stub 壳
+# 跑 GPUI 壳（真窗）
 run:
     cargo run -p cvau-shell
+
+# 无窗冒烟
+run-headless:
+    cargo run -p cvau-shell -- --headless
 
 # clippy only
 clippy:

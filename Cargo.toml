@@ -19,8 +19,8 @@ rust-version = "1.80"
 cvau-host = { path = "crates/cvau-host" }
 cvau-ui = { path = "crates/cvau-ui" }
 
-# 后续引入 Argus / vendored GPUI 时在此声明；当前脚手架不依赖，避免整仓抄源码。
-# gpui = { path = "vendor/gpui-pre" }  # 参考 q2333gh/Argus
+# M1：公开 crates.io GPUI（Windows 可用）。Argus vendored `gpui-pre` 补丁集后续再评估，勿整仓抄入。
+gpui = "0.2.2"
 
 [profile.dev]
 opt-level = 0

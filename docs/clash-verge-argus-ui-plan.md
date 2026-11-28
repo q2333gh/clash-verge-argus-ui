@@ -3,7 +3,7 @@
 > 依据：`agentdocs/argus-ui-system.md`、`agentdocs/clash-verge-ui-map.md`  
 > 交付：用户可读计划（本文）。脚手架与迭代流程见仓根 [`README.md`](../README.md)、[`agentdocs/dev-loop.md`](../agentdocs/dev-loop.md)。  
 > 实施基线：上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0（**D1a**）· UI 真源：`q2333gh/Argus` / `Ray-lea/Argus`（GPUI）· 历史对照：fork `q2333gh/clash-verge-rev` 2.3.1  
-> 仓定位：**docs + scaffold**（`crates/cvau-*`），不是上游完整 fork。
+> 仓定位：**docs + scaffold + M1 GPUI 壳**（`crates/cvau-*`），不是上游完整 fork。
 
 ---
 
@@ -227,10 +227,10 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 **D3=E2 为主** 
 
 **验收**：
 
-- [ ] 主 UI 进程为 GPUI 窗口（非依赖 WebView 首屏）。
-- [ ] 导航可切换 ≥3 个页面占位。
-- [ ] 流量 **或** 代理列表实时更新；失效范围可说明（Region / 表体）。
-- [ ] 录屏可展示。
+- [x] 主 UI 进程为 GPUI 窗口（非依赖 WebView 首屏）。（`gpui` 0.2.2；见 `agentdocs/m1-gpui-shell.md`）
+- [x] 导航可切换 ≥3 个页面占位。（Home / Proxies / Connections / Settings）
+- [x] 流量 **或** 代理列表实时更新；失效范围可说明（Region / 表体）。（二者均有 stub；`RegionLedger`）
+- [ ] 录屏可展示。（交给评审/维护者本地录）
 
 ---
 
@@ -260,10 +260,11 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 **D3=E2 为主** 
 
 | 文档 | 路径 |
 |------|------|
-| DEV / 迭代全自动 | [gentdocs/dev-loop.md](../agentdocs/dev-loop.md) |
-| Agent 文档索引 | [gentdocs/README.md](../agentdocs/README.md) |
-| Argus UI 体系分析 | [gentdocs/argus-ui-system.md](../agentdocs/argus-ui-system.md) |
-| Clash Verge UI 映射 | [gentdocs/clash-verge-ui-map.md](../agentdocs/clash-verge-ui-map.md) |
+| DEV / 迭代全自动 | [agentdocs/dev-loop.md](../agentdocs/dev-loop.md) |
+| Agent 文档索引 | [agentdocs/README.md](../agentdocs/README.md) |
+| M1 GPUI 壳 | [agentdocs/m1-gpui-shell.md](../agentdocs/m1-gpui-shell.md) |
+| Argus UI 体系分析 | [agentdocs/argus-ui-system.md](../agentdocs/argus-ui-system.md) |
+| Clash Verge UI 映射 | [agentdocs/clash-verge-ui-map.md](../agentdocs/clash-verge-ui-map.md) |
 | 仓根 / 脚手架 | [README.md](../README.md) · crates/cvau-* |
 | Argus 前端入口（外仓） | src-gpui/src/frontend.rs · 
 egions.rs · 	ables/ · charts/ · 	heme.rs · motion.rs |
@@ -272,10 +273,9 @@ egions.rs · 	ables/ · charts/ · 	heme.rs · motion.rs |
 
 ---
 
-## 8. 下一步（决策已齐 · 脚手架已立）
+## 8. 下一步（决策已齐 · M1 已落地）
 
-1. 以 **上游 ≥2.6.0** 做阶段 0 契约冻结 + 阶段 1 将 cvau-host::UiSnapshot 接到真 Mihomo。  
-2. 实施 **M1：Windows GPUI 壳 + 导航 + 流量或代理列表**（Theme 走 Argus token；在 cvau-shell / cvau-ui 引入 GPUI）。  
-3. 按锁定项排期：Home 混合（**D4c**）→ 外置编辑器（**D3b**）→ 废弃 css_injection / WebView。  
-4. 日常迭代按 [gentdocs/dev-loop.md](../agentdocs/dev-loop.md) 执行；CI workflow：**ci**、**
-elease-draft**。
+1. ~~实施 M1 GPUI 壳~~ → 见 [agentdocs/m1-gpui-shell.md](../agentdocs/m1-gpui-shell.md)（crates.io gpui 0.2.2；stub 流量 + 代理虚拟表）。  
+2. 深化阶段 0 契约冻结 + 阶段 1 **真接 Mihomo**（替换 Host::tick stub）。  
+3. 按锁定项排期：Home 混合高级卡片（**D4c**）→ 外置编辑器（**D3b**）→ 废弃 css_injection / WebView；评估 Argus gpui-pre 补丁。  
+4. 日常迭代按 [agentdocs/dev-loop.md](../agentdocs/dev-loop.md) 执行；CI workflow：**ci**、**release-draft**。

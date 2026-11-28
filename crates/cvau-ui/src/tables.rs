@@ -1,0 +1,114 @@
+//! 虚拟表取向：行窗口 + 行缓存键；M1 代理列表演示（不全抄 Argus TableBody）。
+
+use cvau_host::ProxyRow;
+
+/// 表体可见窗口（像素行高驱动）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowWindow {
+    pub first: usize,
+    pub count: usize,
+    pub total: usize,
+}
+
+impl RowWindow {
+    pub fn compute(scroll_y: f32, viewport_h: f32, row_h: f32, total: usize) -> Self {
+        let row_h = row_h.max(1.0);
+        let first = (scroll_y / row_h).floor().max(0.0) as usize;
+        let visible = (viewport_h / row_h).ceil() as usize + 2; // overscan
+        let first = if total == 0 { 0 } else { first.min(total - 1) };
+        let count = visible.min(total.saturating_sub(first));
+        Self {
+            first,
+            count,
+            total,
+        }
+    }
+
+    pub fn end(self) -> usize {
+        self.first.saturating_add(self.count).min(self.total)
+    }
+}
+
+/// 行缓存键：traffic tick 改 delay 时键稳定（name），避免整表身份重建。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RowCacheKey {
+    pub name: String,
+    pub group: String,
+}
+
+impl RowCacheKey {
+    pub fn from_row(row: &ProxyRow) -> Self {
+        Self {
+            name: row.name.clone(),
+            group: row.group.clone(),
+        }
+    }
+}
+
+/// 代理虚拟表状态。
+#[derive(Debug, Clone)]
+pub struct ProxyTableState {
+    pub scroll_y: f32,
+    pub row_height: f32,
+    pub viewport_height: f32,
+}
+
+impl Default for ProxyTableState {
+    fn default() -> Self {
+        Self {
+            scroll_y: 0.0,
+            row_height: 28.0,
+            viewport_height: 360.0,
+        }
+    }
+}
+
+impl ProxyTableState {
+    pub fn window(&self, total: usize) -> RowWindow {
+        RowWindow::compute(self.scroll_y, self.viewport_height, self.row_height, total)
+    }
+
+    pub fn visible_keys(&self, rows: &[ProxyRow]) -> Vec<RowCacheKey> {
+        let w = self.window(rows.len());
+        rows.get(w.first..w.end())
+            .unwrap_or(&[])
+            .iter()
+            .map(RowCacheKey::from_row)
+            .collect()
+    }
+
+    pub fn scroll_by(&mut self, dy: f32, total: usize) {
+        let max_y = (total as f32 * self.row_height - self.viewport_height).max(0.0);
+        self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cvau_host::UiSnapshot;
+
+    #[test]
+    fn window_overscan_stays_in_bounds() {
+        let st = ProxyTableState::default();
+        let w = st.window(100);
+        assert_eq!(w.first, 0);
+        assert!(w.count <= 100);
+        assert!(w.end() <= 100);
+    }
+
+    #[test]
+    fn cache_keys_stable_across_delay_jitter() {
+        let snap = UiSnapshot::placeholder();
+        let st = ProxyTableState::default();
+        let a = st.visible_keys(&snap.proxies);
+        let mut snap2 = snap.clone();
+        for p in &mut snap2.proxies {
+            if let Some(d) = p.delay_ms.as_mut() {
+                *d += 1;
+            }
+        }
+        let b = st.visible_keys(&snap2.proxies);
+        assert_eq!(a, b);
+    }
+}
