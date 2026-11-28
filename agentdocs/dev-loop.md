@@ -84,7 +84,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 5. **P3（已落地）**：`/traffic` 实时速率 + totals 差分 fallback；Home D4c 混合；`/proxies` 真列表 — [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md)  
 6. **P3b（已落地）**：`/logs` 流 + Logs 虚拟表；`GET /rules` 只读 + D3b；Home 迷你曲线（采样时钟）— [`p3b-logs-rules-curve.md`](p3b-logs-rules-curve.md)  
 7. **P3c（已落地）**：代理模式 Global/Rule/Direct；Proxies 选节点；Windows 托盘 stub — [`p3c-mode-proxy-tray.md`](p3c-mode-proxy-tray.md)  
-8. 下一步：真托盘（tray-icon + WindowHandle）· Profiles / Connections 增强 / tiny-skia 曲线纹理
+8. **P3d（已落地）**：真 Windows 托盘（tray-icon + HWND 显隐）；Profiles 本地目录轻量页 — [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)  
+9. 下一步：关窗到托盘 · Connections 增强 / tiny-skia 曲线纹理 · 订阅更新真接
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -92,7 +93,7 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 crates/
   cvau-shell/   # bin：Windows GPUI 壳（--headless / --mihomo-url / --stub）
   cvau-host/    # lib：UiSnapshot / MihomoClient / Host::tick（auto|mihomo|stub）
-  cvau-ui/      # lib：Desktop / nav / theme / regions / tables / charts / settings_page
+  cvau-ui/      # lib：Desktop / nav / theme / regions / tables / charts / settings_page / profiles_page / tray
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿

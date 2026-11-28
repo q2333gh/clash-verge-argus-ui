@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |------|------|
 | **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
+| **[p3d-profiles-real-tray.md](p3d-profiles-real-tray.md)** | P3d：真 Windows 托盘 · Profiles 本地目录轻量页 |
 | **[p3c-mode-proxy-tray.md](p3c-mode-proxy-tray.md)** | P3c：代理模式 · 选节点 · Windows 托盘 stub |
 | **[p3b-logs-rules-curve.md](p3b-logs-rules-curve.md)** | P3b：`/logs` · `/rules` 只读 · Home 迷你流量曲线 |
 | **[p3-traffic-home-proxies.md](p3-traffic-home-proxies.md)** | P3：`/traffic` 速率 · Home D4c · `/proxies` 真列表 |
