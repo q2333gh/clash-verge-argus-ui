@@ -11,7 +11,7 @@
 | 导航 ≥3 页 | Home / Proxies / Connections / Settings（侧栏）；M1 最小三页仍为 Proxies/Connections/Settings |
 | 一类实时 | stub 流量（概况带 ↑↓）+ 代理虚拟表行窗口；宿主 `Host::tick` |
 | 区域失效 | `regions::RegionLedger`：traffic → Vitals；proxy 值 → TableBody；navigate → Nav/Page；scroll 只记 TableBody |
-| Theme token | `theme::Palette` 对齐 Argus light/dark accent/upload/download/danger |
+| Theme token | `theme::Palette` 对齐 Argus light/dark；**默认 light**（见 [`argus-light-theme.md`](argus-light-theme.md)） |
 | 外置编辑器 | **不做**（D3b） |
 | 真 Mihomo | M1 **不做**；已由 **P1** 接 `/connections` — 见 [`p1-realtime-data.md`](p1-realtime-data.md) |
 

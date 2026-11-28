@@ -137,7 +137,7 @@ fn profile_btn(
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .bg(p.hover)
+        .bg(p.control)
         .border_1()
         .border_color(p.stroke)
         .text_xs()

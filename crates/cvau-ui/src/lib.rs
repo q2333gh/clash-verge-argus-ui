@@ -71,7 +71,7 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(host: Host) -> Self {
         let snapshot = host.snapshot();
-        let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Dark);
+        let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Light);
         let mut sparkline = SparklineCache::default();
         sparkline.sync(&snapshot.rate_history);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
@@ -277,7 +277,7 @@ impl Render for Desktop {
             .size_full()
             .bg(p.window_bg)
             .text_color(p.ink)
-            .font_family("Segoe UI")
+            .font_family("Segoe UI Variable Text")
             .child(self.render_toolbar(p, cx))
             .child(
                 div()
@@ -306,7 +306,7 @@ impl Desktop {
         let current_mode = self.snapshot.proxy_mode;
         div()
             .id("region-toolbar")
-            .h(px(44.))
+            .h(px(48.))
             .px_4()
             .flex()
             .items_center()
@@ -364,11 +364,18 @@ impl Desktop {
                                     .rounded_md()
                                     .cursor_pointer()
                                     .text_xs()
-                                    .when(active, |el| el.bg(p.accent).text_color(p.on_accent))
+                                    .when(active, |el| {
+                                        el.bg(p.accent)
+                                            .text_color(p.on_accent)
+                                            .border_1()
+                                            .border_color(p.accent)
+                                    })
                                     .when(!active, |el| {
-                                        el.bg(p.hover)
+                                        el.bg(p.control)
+                                            .border_1()
+                                            .border_color(p.stroke)
                                             .text_color(p.ink_2)
-                                            .hover(|el| el.text_color(p.ink))
+                                            .hover(|el| el.bg(p.hover).text_color(p.ink))
                                     })
                                     .child(mode.as_str())
                                     .on_mouse_down(
@@ -474,17 +481,30 @@ impl Desktop {
             .children(Page::SIDEBAR.iter().map(|&page| {
                 let active = page == current;
                 let label = page.label();
+                // Argus 侧栏：选中 = accent 指示条 + selected(15%)，非整块实心填充。
                 div()
                     .id(SharedString::from(format!("nav-{label}")))
-                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
                     .py_2()
                     .rounded_md()
                     .cursor_pointer()
-                    .when(active, |el| el.bg(p.accent).text_color(p.on_accent))
+                    .when(active, |el| {
+                        el.bg(p.selected)
+                            .text_color(p.accent)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                    })
                     .when(!active, |el| {
                         el.text_color(p.ink_2)
                             .hover(|el| el.bg(p.hover).text_color(p.ink))
                     })
+                    .child(div().w(px(3.)).h(px(16.)).rounded_sm().bg(if active {
+                        p.accent
+                    } else {
+                        rgba_transparent()
+                    }))
                     .child(label)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1132,6 +1152,15 @@ impl Desktop {
     }
 }
 
+fn rgba_transparent() -> gpui::Rgba {
+    gpui::Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }
+}
+
 fn vital_chip(label: &str, value: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
     div()
         .flex()
@@ -1226,8 +1255,8 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::State
         .cursor_pointer()
         .border_b_1()
         .border_color(p.stroke)
-        .when(row.selected, |el| el.bg(p.hover))
-        .hover(|el| el.bg(p.layer_strong))
+        .when(row.selected, |el| el.bg(p.selected))
+        .hover(|el| el.bg(p.hover))
         .child(
             div()
                 .w(px(48.))

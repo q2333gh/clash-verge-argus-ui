@@ -29,7 +29,7 @@ Mihomo external-controller：
 
 ```json
 {
-  "theme": "dark",
+  "theme": "light",
   "data_source": "auto",
   "mihomo_url": "http://127.0.0.1:9090",
   "mihomo_secret": null,

@@ -17,7 +17,7 @@
 | **D1a** | 上游 `clash-verge-rev` **≥2.6.0** 为实施基线 |
 | **D3b** | **外置编辑器**为主（小场景可辅 GPUI 简易编辑） |
 | **D4c** | **混合 Home**：默认概况带，高级可恢复卡片 |
-| **D5** | 沿用 **Argus** `token` / `theme.json`；**废弃 `css_injection`**，不另起 Verge 主题 |
+| **D5** | 沿用 **Argus** `token` / `theme.json`；**默认 light**；**废弃 `css_injection`** |
 | **WebView** | 现有 Tauri WebView + React/MUI 视为**过渡 / 可废弃**，不作为 UI 真源 |
 
 ## 快速开始（Windows）
@@ -74,8 +74,9 @@ cd X:\code\clash-verge-argus-ui
 crates/cvau-shell   # Windows GPUI 壳入口（bin: cvau）
 crates/cvau-host    # UiSnapshot / MihomoClient / Host tick
 crates/cvau-ui      # Desktop / nav / theme / regions / tables / settings / profiles / tray
-docs/               # 用户可读可执行计划
-agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3d + 发布说明
+resources/          # Argus theme.json 镜像（D5）
+docs/               # 用户可读可执行计划 + screenshots
+agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3d + 浅色主题 + 发布说明
 scripts/            # PowerShell 门禁 / run-stub / build-release
 dist/               # （gitignore）release 拷贝：cvau.exe
 .github/workflows/  # ci · release-draft（tag v* → Windows exe）
