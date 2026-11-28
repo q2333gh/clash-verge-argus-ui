@@ -9,7 +9,7 @@
 |----|------|
 | OS | **Windows**（D2；壳二进制非 Win 会 exit 1） |
 | Rust | stable + `rustfmt` + `clippy`（见根目录 `rust-toolchain.toml`） |
-| 工具 | `cargo`；可选 `just` |
+| 工具 | `cargo`；可选 `just`；交付用本机 **`gh`**（Daily Invo GitHub API Key / keyring） |
 | 本地路径 | 多为 `X:\code\clash-verge-argus-ui` |
 | 远程 | https://github.com/q2333gh/clash-verge-argus-ui |
 
@@ -41,7 +41,7 @@ cargo --version
 
 Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续下一项。
 
-## 3. 迭代循环（计划 → 实现 → 检查 → PR）
+## 3. 迭代循环（计划 → 实现 → 检查 → 合入 main）
 
 每一切片严格按序：
 
@@ -50,20 +50,31 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
            写清本切片目标、非目标、验收（可贴 issue / 分支说明）
 ② 实现     只改本切片；不整仓抄 Argus；依赖/目录约定见 crate LAYOUT
 ③ 检查     .\scripts\check.ps1（失败则修到绿）
-④ 集成     commit → push → 等 CI ci 通过
-           需要 review 时开 PR；否则可按维护者约定直推 main
+④ 集成     commit → 本机 gh 直推 / 自动合入 main → 等 CI ci 通过
 ```
 
-### 3.1 建议分支命名
+### 3.1 交付默认（直推 / 自动合 main）
+
+**默认全自动合入 `main`，不依赖 Cursor `ManagePullRequest`。**
+
+| 路径 | 何时 | 做法 |
+|------|------|------|
+| **直推 main** | 小改、文档、已绿门禁、维护者偏好全自动 | `git checkout main && git merge <branch> && git push origin main`（本机 `gh`/凭据） |
+| **分支 + `gh` 自动合** | 需要 PR 记录或 CI 再合 | `gh pr create` → `gh pr merge`（本机 `gh`，Daily Invo / keyring API Key） |
+| **禁止默认** | — | Cursor Cloud `ManagePullRequest` 不当作交付主路径 |
+
+说明：Windows 自托管机上用本机 `gh`；若 `git` HTTPS 443 不通，可用 `gh api` / `gh pr merge` 走 API。
+
+### 3.2 建议分支命名
 
 `feat/<short>` · `fix/<short>` · `docs/<short>` · `chore/<short>`
 
-### 3.2 Commit 约定
+### 3.3 Commit 约定
 
 - 中文或英文均可；一句说清「做什么」
 - 示例：`feat(host): UiSnapshot placeholder` · `ci: add windows gates` · `docs: lock D1-D5`
 
-### 3.3 切片优先级（摘自计划）
+### 3.4 切片优先级（摘自计划）
 
 1. 阶段 0 契约冻结 → `internal`/`agentdocs` 契约稿  
 2. 阶段 1 `UiSnapshot` 真接 Mihomo（现 stub tick）  
@@ -105,7 +116,7 @@ scripts/        # PowerShell 门禁 / 跑壳
 - [ ] `.\scripts\check.ps1` 通过  
 - [ ] 未引入整仓 Argus / 完整 Verge fork  
 - [ ] 文档若触及决策，与 D1–D5 一致  
-- [ ] 已 commit；需要时已 push；CI **ci** 已触发或已绿  
+- [ ] 已 commit；已用本机 `gh` 直推或自动合入 **main**（非 Cursor ManagePullRequest）；CI **ci** 已触发或已绿  
 
 ## 7. 交叉链接
 
