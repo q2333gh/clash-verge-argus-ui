@@ -91,6 +91,8 @@ pub struct HostConfig {
     pub theme: String,
     /// D4c：Home 简单卡片区开关。
     pub home_show_cards: bool,
+    /// Windows 系统代理偏好（Settings 开关；OS 侧由 sysproxy 模块施加）。
+    pub system_proxy: bool,
     /// 合并后各字段来源（诊断）。
     pub layer_source: ConfigLayer,
     pub layer_url: ConfigLayer,
@@ -112,6 +114,7 @@ impl HostConfig {
             mihomo_secret: None,
             theme: "light".into(),
             home_show_cards: false,
+            system_proxy: false,
             layer_source: ConfigLayer::Default,
             layer_url: ConfigLayer::Default,
             layer_secret: ConfigLayer::Default,
@@ -162,6 +165,7 @@ impl HostConfig {
             cfg.mihomo_secret = file.mihomo_secret.clone();
             cfg.theme = file.theme.clone();
             cfg.home_show_cards = file.home_show_cards;
+            cfg.system_proxy = file.system_proxy;
             layer_source = ConfigLayer::SettingsFile;
             layer_url = ConfigLayer::SettingsFile;
             layer_secret = if file.mihomo_secret.is_some() {
@@ -291,6 +295,7 @@ impl HostConfig {
             mihomo_url: self.mihomo_url.clone(),
             mihomo_secret: self.mihomo_secret.clone(),
             home_show_cards: self.home_show_cards,
+            system_proxy: self.system_proxy,
         }
     }
 }
@@ -334,6 +339,7 @@ mod tests {
             mihomo_url: "http://127.0.0.1:1".into(),
             mihomo_secret: Some("from-file".into()),
             home_show_cards: true,
+            system_proxy: false,
         };
         let args = vec![
             "cvau".into(),

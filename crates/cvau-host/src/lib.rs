@@ -7,6 +7,7 @@
 //! P3c：代理模式 `PATCH /configs` · 选节点 `PUT /proxies/{group}` · 托盘 stub（壳层）。
 //! P3d：本地 Profiles 目录列表 · 真 Windows 托盘（UI 层 tray-icon）。
 //! P3e：Proxies 延迟测速 · Profiles 订阅真下载 · 系统代理（未接则 disabled 说明）。
+//! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -16,6 +17,8 @@ mod logs;
 mod mihomo;
 mod profiles;
 mod settings;
+#[cfg(windows)]
+mod sysproxy;
 mod traffic;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
@@ -30,7 +33,14 @@ pub use settings::{
     config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
     open_settings_in_editor, save_settings, settings_path, AppSettings,
 };
+#[cfg(windows)]
+pub use sysproxy::{
+    disable_system_proxy, enable_system_proxy, get_system_proxy, DEFAULT_BYPASS as SYSPROXY_BYPASS,
+};
 pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
+
+/// stub / 无 Mihomo 配置时的默认 HTTP 入站口（Clash 常见 7890）。
+pub const DEFAULT_MIXED_PORT: u16 = 7890;
 
 /// Mihomo 代理模式（`/configs` · `mode`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,7 +100,10 @@ pub struct ProxyRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionRow {
     pub id: String,
+    /// 目标：host 或 destinationIP:port。
     pub host: String,
+    /// 源：sourceIP:sourcePort。
+    pub source: String,
     pub network: String,
     pub process: String,
     pub chain: String,
@@ -209,6 +222,8 @@ pub struct UiSnapshot {
     pub rules: Vec<RuleRow>,
     /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
     pub home_show_cards: bool,
+    /// Windows 系统代理是否由本应用设为开启（偏好；OS 实际状态以切换结果为准）。
+    pub system_proxy: bool,
     /// 代理模式（Global / Rule / Direct）。
     pub proxy_mode: ProxyMode,
     /// 最近一次操作结果（选节点 / 切模式）；UI 状态条 / toast 读此字段。
@@ -253,6 +268,7 @@ impl UiSnapshot {
             logs: stub_logs(80),
             rules: stub_rules(40),
             home_show_cards: false,
+            system_proxy: false,
             proxy_mode: ProxyMode::Rule,
             last_action: None,
             active_source: ActiveSource::Stub,
@@ -289,7 +305,8 @@ fn stub_connections(n: usize) -> Vec<ConnectionRow> {
     (0..n)
         .map(|i| ConnectionRow {
             id: format!("stub-{i:04}"),
-            host: format!("host-{}.example", i % 17),
+            host: format!("host-{}.example:443", i % 17),
+            source: format!("127.0.0.1:{}", 40_000 + (i % 200)),
             network: if i % 2 == 0 { "tcp" } else { "udp" }.into(),
             process: if i % 4 == 0 {
                 "chrome.exe".into()
@@ -303,7 +320,11 @@ fn stub_connections(n: usize) -> Vec<ConnectionRow> {
             } else {
                 format!("node-{:02}", (i % 12) + 1)
             },
-            rule: if i % 5 == 0 { "MATCH" } else { "DOMAIN" }.into(),
+            rule: if i % 5 == 0 {
+                "MATCH".into()
+            } else {
+                format!("DOMAIN (host-{}.example)", i % 17)
+            },
             upload: (i as u64 * 1_337) % 50_000,
             download: (i as u64 * 8_191) % 200_000,
         })
@@ -364,27 +385,41 @@ fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
         .connections
         .iter()
         .map(|c| {
-            let host = if c.metadata.host.is_empty() {
-                if c.metadata.destination_ip.is_empty() {
-                    "—".into()
-                } else {
-                    format!(
-                        "{}:{}",
-                        c.metadata.destination_ip, c.metadata.destination_port
-                    )
-                }
-            } else {
+            let dest_host = if !c.metadata.host.is_empty() {
                 c.metadata.host.clone()
+            } else if !c.metadata.destination_ip.is_empty() {
+                c.metadata.destination_ip.clone()
+            } else {
+                String::new()
+            };
+            let host = if dest_host.is_empty() {
+                "—".into()
+            } else if c.metadata.destination_port.is_empty() {
+                dest_host
+            } else {
+                format!("{dest_host}:{}", c.metadata.destination_port)
+            };
+            let source = if c.metadata.source_ip.is_empty() {
+                "—".into()
+            } else if c.metadata.source_port.is_empty() {
+                c.metadata.source_ip.clone()
+            } else {
+                format!("{}:{}", c.metadata.source_ip, c.metadata.source_port)
             };
             let chain = c.chains.last().cloned().unwrap_or_else(|| "—".into());
-            let rule = if c.rule_payload.is_empty() {
+            let rule = if c.rule.is_empty() && c.rule_payload.is_empty() {
+                "—".into()
+            } else if c.rule_payload.is_empty() {
                 c.rule.clone()
+            } else if c.rule.is_empty() {
+                c.rule_payload.clone()
             } else {
                 format!("{} ({})", c.rule, c.rule_payload)
             };
             ConnectionRow {
                 id: c.id.clone(),
                 host,
+                source,
                 network: if c.metadata.network.is_empty() {
                     c.metadata.typ.clone()
                 } else {
@@ -460,6 +495,7 @@ impl Host {
         let mut snapshot = UiSnapshot::placeholder();
         snapshot.configured_source = config.source;
         snapshot.home_show_cards = config.home_show_cards;
+        snapshot.system_proxy = config.system_proxy;
         snapshot.active_source = match config.source {
             DataSourceKind::Stub => ActiveSource::Stub,
             DataSourceKind::Mihomo => ActiveSource::Mihomo,
@@ -582,6 +618,8 @@ impl Host {
         g.config.theme = settings.theme.clone();
         g.config.home_show_cards = settings.home_show_cards;
         g.snapshot.home_show_cards = settings.home_show_cards;
+        g.config.system_proxy = settings.system_proxy;
+        g.snapshot.system_proxy = settings.system_proxy;
         g.config.layer_url = ConfigLayer::SettingsFile;
         g.config.layer_secret = if settings.mihomo_secret.is_some() {
             ConfigLayer::SettingsFile
@@ -606,6 +644,63 @@ impl Host {
             .unwrap_or_else(|e| e.into_inner())
             .config
             .home_show_cards
+    }
+
+    pub fn system_proxy_enabled(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .system_proxy
+    }
+
+    /// 开关 Windows 系统代理（WinINET）。失败返回 Err，调用方应钉状态条错误。
+    ///
+    /// 启用时端口来自 Mihomo `mixed-port`/`port`；stub 用 [`DEFAULT_MIXED_PORT`]。
+    pub fn set_system_proxy(&self, enable: bool) -> Result<String, String> {
+        let (port, prefer_host) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let port = if g.snapshot.stub || g.client.is_none() {
+                Ok(DEFAULT_MIXED_PORT)
+            } else if let Some(ref c) = g.client {
+                c.fetch_http_proxy_port()
+            } else {
+                Ok(DEFAULT_MIXED_PORT)
+            };
+            (port, "127.0.0.1".to_string())
+        };
+        let port = port?;
+
+        #[cfg(windows)]
+        let apply_result = if enable {
+            enable_system_proxy(&prefer_host, port, SYSPROXY_BYPASS)
+                .map(|_| format!("系统代理 ON · {prefer_host}:{port}"))
+        } else {
+            disable_system_proxy().map(|_| "系统代理 OFF".into())
+        };
+        #[cfg(not(windows))]
+        let apply_result: Result<String, String> = Err("系统代理仅 Windows".into());
+
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match apply_result {
+            Ok(msg) => {
+                g.config.system_proxy = enable;
+                g.snapshot.system_proxy = enable;
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: true,
+                    message: msg.clone(),
+                });
+                Ok(msg)
+            }
+            Err(e) => {
+                // 失败不改偏好开关（保持上次成功态）；通知 UI。
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: false,
+                    message: format!("系统代理失败: {e}"),
+                });
+                Err(e)
+            }
+        }
     }
 
     /// 切换代理模式（Mihomo `PATCH /configs`；stub 仅改本地快照）。
@@ -884,6 +979,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
     g.config.source = kind;
     g.snapshot.configured_source = kind;
     g.snapshot.home_show_cards = g.config.home_show_cards;
+    g.snapshot.system_proxy = g.config.system_proxy;
     g.fail_streak = 0;
     g.proxy_refresh_countdown = 0;
     g.rules_refresh_countdown = 0;
@@ -964,6 +1060,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     g.snapshot.down_rate = down_rate;
     g.snapshot.rate_source = RateSource::Stub;
     g.snapshot.home_show_cards = g.config.home_show_cards;
+    g.snapshot.system_proxy = g.config.system_proxy;
     g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
     push_rate_sample(g);
     g.last_up = g.snapshot.traffic_up;
@@ -1216,6 +1313,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             g.snapshot.active_source = ActiveSource::Mihomo;
             g.snapshot.stub = false;
             g.snapshot.home_show_cards = g.config.home_show_cards;
+            g.snapshot.system_proxy = g.config.system_proxy;
             g.snapshot.source_detail = format!(
                 "mihomo {} · {} conns · rate={}",
                 client.base(),

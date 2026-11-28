@@ -16,6 +16,7 @@
 //! P3c：代理模式切换 · Proxies 选节点 · 托盘 stub 入口。
 //! P3d：真 Windows 托盘 · Profiles 本地目录轻量页。
 //! P3e：Proxies 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度。
+//! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -133,6 +134,28 @@ impl Desktop {
         }
         self.regions.invalidate(RegionKind::TableBody, "delay");
         self.regions.invalidate(RegionKind::Page, "delay");
+    }
+
+    /// Settings：开关 Windows 系统代理；失败钉状态条错误色。
+    pub fn toggle_system_proxy(&mut self, persist: bool) {
+        let next = !self.host.system_proxy_enabled();
+        match self.host.set_system_proxy(next) {
+            Ok(msg) => {
+                self.snapshot = self.host.snapshot();
+                self.status = msg.into();
+                self.status_error = false;
+                if persist {
+                    let _ = self.host.persist_settings();
+                }
+            }
+            Err(e) => {
+                self.snapshot = self.host.snapshot();
+                self.status = format!("系统代理失败: {e}").into();
+                self.status_error = true;
+            }
+        }
+        self.regions.invalidate(RegionKind::Page, "sysproxy");
+        self.regions.invalidate(RegionKind::Toolbar, "sysproxy");
     }
 
     /// 处理托盘/工具栏动作：更新状态、Win32 显隐、Exit → `cx.quit()`。
@@ -1403,12 +1426,14 @@ fn connection_header(p: Palette) -> impl IntoElement {
         .rounded_md()
         .bg(p.layer_strong)
         .child(div().w(px(36.)).child("#"))
-        .child(div().flex_1().child("Host"))
-        .child(div().w(px(56.)).child("Net"))
-        .child(div().w(px(96.)).child("Process"))
-        .child(div().w(px(88.)).child("Chain"))
-        .child(div().w(px(72.)).child("↓"))
-        .child(div().w(px(72.)).child("↑"))
+        .child(div().w(px(120.)).child("Source"))
+        .child(div().flex_1().child("Destination"))
+        .child(div().w(px(48.)).child("Net"))
+        .child(div().w(px(120.)).child("Rule"))
+        .child(div().w(px(80.)).child("Process"))
+        .child(div().w(px(80.)).child("Chain"))
+        .child(div().w(px(64.)).child("↓"))
+        .child(div().w(px(64.)).child("↑"))
 }
 
 fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> impl IntoElement {
@@ -1428,34 +1453,46 @@ fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> i
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
+        .child(
+            div()
+                .w(px(120.))
+                .text_color(p.ink_2)
+                .child(row.source.clone()),
+        )
         .child(div().flex_1().child(row.host.clone()))
         .child(
             div()
-                .w(px(56.))
+                .w(px(48.))
                 .text_color(p.ink_2)
                 .child(row.network.clone()),
         )
         .child(
             div()
-                .w(px(96.))
+                .w(px(120.))
+                .text_color(p.warning)
+                .child(row.rule.clone()),
+        )
+        .child(
+            div()
+                .w(px(80.))
                 .text_color(p.ink_2)
                 .child(row.process.clone()),
         )
         .child(
             div()
-                .w(px(88.))
+                .w(px(80.))
                 .text_color(p.accent)
                 .child(row.chain.clone()),
         )
         .child(
             div()
-                .w(px(72.))
+                .w(px(64.))
                 .text_color(p.download)
                 .child(Desktop::format_bytes(row.download)),
         )
         .child(
             div()
-                .w(px(72.))
+                .w(px(64.))
                 .text_color(p.upload)
                 .child(Desktop::format_bytes(row.upload)),
         )
@@ -1578,7 +1615,18 @@ pub fn run_gpui_app(host: Host) {
                     desktop.tray.try_attach_system_tray();
                     let _ = cvau_host::ensure_profiles_dir();
                     desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
-                    cx.new(|_cx| desktop)
+                    let entity = cx.new(|_cx| desktop);
+                    // 标题栏关闭 → 隐藏到托盘（不销毁窗口）；托盘「退出」仍 quit。
+                    window.on_window_should_close(cx, {
+                        let entity = entity.clone();
+                        move |window, cx| {
+                            entity.update(cx, |desktop, cx| {
+                                desktop.tray_action(TrayAction::MinimizeToTray, window, cx);
+                            });
+                            false
+                        }
+                    });
+                    entity
                 },
             )
             .expect("open window");

@@ -152,6 +152,12 @@ impl MihomoClient {
 
     /// `GET /configs`（仅取 `mode`）。
     pub fn fetch_mode(&self) -> Result<ProxyMode, String> {
+        let cfg = self.fetch_configs()?;
+        Ok(ProxyMode::parse(&cfg.mode).unwrap_or(ProxyMode::Rule))
+    }
+
+    /// `GET /configs` 原始子集。
+    pub fn fetch_configs(&self) -> Result<ConfigsPayload, String> {
         let url = format!("{}/configs", self.base);
         let req = self.apply_auth(self.agent().get(&url));
         let body = req
@@ -159,9 +165,19 @@ impl MihomoClient {
             .map_err(|e| format!("GET {url}: {e}"))?
             .into_string()
             .map_err(|e| format!("configs read: {e}"))?;
-        let cfg: ConfigsPayload =
-            serde_json::from_str(&body).map_err(|e| format!("configs json: {e}"))?;
-        Ok(ProxyMode::parse(&cfg.mode).unwrap_or(ProxyMode::Rule))
+        serde_json::from_str(&body).map_err(|e| format!("configs json: {e}"))
+    }
+
+    /// 系统代理用监听口：优先 `mixed-port`，否则 `port`（HTTP）。
+    pub fn fetch_http_proxy_port(&self) -> Result<u16, String> {
+        let cfg = self.fetch_configs()?;
+        if cfg.mixed_port > 0 {
+            Ok(cfg.mixed_port)
+        } else if cfg.port > 0 {
+            Ok(cfg.port)
+        } else {
+            Err("configs: mixed-port/port 均为 0".into())
+        }
     }
 
     /// `PATCH /configs` 设置代理模式。
@@ -311,9 +327,15 @@ struct DelayPayload {
 
 /// `GET /configs` 字段子集。
 #[derive(Debug, Clone, Deserialize)]
-struct ConfigsPayload {
+pub struct ConfigsPayload {
     #[serde(default)]
-    mode: String,
+    pub mode: String,
+    /// HTTP 入站口（无 mixed 时用）。
+    #[serde(default)]
+    pub port: u16,
+    /// mixed 入站口（系统代理优先）。
+    #[serde(default, rename = "mixed-port")]
+    pub mixed_port: u16,
 }
 
 /// RFC3986 path segment 百分号编码（策略组名可能含空格/中文）。

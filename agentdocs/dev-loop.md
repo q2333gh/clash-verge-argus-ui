@@ -89,7 +89,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 8. **P3d（已落地）**：真 Windows 托盘（tray-icon + HWND 显隐）；Profiles 本地目录轻量页 — [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)  
 9. **Windows 打包发布（已落地）**：`build-release.ps1` → `dist/`；tag `v*` 草稿 Release 带 exe — [`windows-release.md`](windows-release.md)  
 10. **P3e（已落地）**：Proxies delay 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度 — [`p3e-delay-profiles-sysproxy.md`](p3e-delay-profiles-sysproxy.md)  
-11. 下一步：关窗到托盘 · 真 sysproxy helper · Connections 增强 / tiny-skia 曲线纹理
+11. **P3f（已落地）**：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列 — [`p3f-sysproxy-close-tray.md`](p3f-sysproxy-close-tray.md)  
+12. 下一步：tiny-skia 曲线纹理 · 测速进度条/并行限流 · 订阅自动刷新
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -138,6 +139,7 @@ dist/           # （gitignore）release 拷贝 cvau.exe
 | [../README.md](../README.md) | 仓入口 + 决策表 |
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
 | [windows-release.md](windows-release.md) | Windows 打包与发布 |
+| [p3f-sysproxy-close-tray.md](p3f-sysproxy-close-tray.md) | P3f 系统代理 / 关窗托盘 / Connections |
 | [p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md) | P3e 测速 / 订阅 / sysproxy |
 | [p2-settings-shell.md](p2-settings-shell.md) | P2 Settings 壳 |
 | [p1-realtime-data.md](p1-realtime-data.md) | P1 Mihomo + Connections |
