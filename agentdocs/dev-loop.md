@@ -27,6 +27,7 @@ cargo --version
 | 门禁（对齐 CI） | `.\scripts\check.ps1` 或 `just check` |
 | 跑 GPUI 窗 | `.\scripts\run-stub.ps1` 或 `just run` |
 | 无窗冒烟 | `.\scripts\run-stub.ps1 -Headless` 或 `cargo run -p cvau-shell -- --headless` |
+| 接真 Mihomo | `.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`（见 [`p1-realtime-data.md`](p1-realtime-data.md)） |
 | 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
 | 仅 test | `just test` / `cargo test --workspace` |
 
@@ -77,16 +78,17 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 ### 3.4 切片优先级（摘自计划）
 
 1. 阶段 0 契约冻结 → `internal`/`agentdocs` 契约稿  
-2. 阶段 1 `UiSnapshot` 真接 Mihomo（现 stub tick）  
-3. **M1（已落地）**：GPUI Shell + Nav + stub 流量/代理虚拟表 + Argus theme token — 见 [`m1-gpui-shell.md`](m1-gpui-shell.md) 
+2. **M1（已落地）**：GPUI Shell + Nav + stub 流量/代理虚拟表 + Argus theme token — [`m1-gpui-shell.md`](m1-gpui-shell.md)  
+3. **P1（已落地）**：真 Mihomo `/connections` + fallback/stub 可切换；Connections 虚拟表；侧栏与概况带同源 — [`p1-realtime-data.md`](p1-realtime-data.md)  
+4. 下一步：Logs / 代理真源 / 流量曲线 / Home 高级卡片（D4）
 
 ## 4. Crate / 目录约定（勿乱扩）
 
 ```
 crates/
-  cvau-shell/   # bin：Windows GPUI 壳（默认真窗；--headless 冒烟）
-  cvau-host/    # lib：UiSnapshot / Host::tick stub（待接 Mihomo）
-  cvau-ui/      # lib：Desktop / nav / theme / regions / tables
+  cvau-shell/   # bin：Windows GPUI 壳（--headless / --mihomo-url / --stub）
+  cvau-host/    # lib：UiSnapshot / MihomoClient / Host::tick（auto|mihomo|stub）
+  cvau-ui/      # lib：Desktop / nav / theme / regions / tables（proxies+connections）
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
@@ -125,5 +127,7 @@ scripts/        # PowerShell 门禁 / 跑壳
 | [README.md](README.md) | agentdocs 索引 |
 | [../README.md](../README.md) | 仓入口 + 决策表 |
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
+| [p1-realtime-data.md](p1-realtime-data.md) | P1 Mihomo + Connections |
+| [m1-gpui-shell.md](m1-gpui-shell.md) | M1 GPUI 壳 |
 | [argus-ui-system.md](argus-ui-system.md) | Argus UI 体系分析 |
 | [clash-verge-ui-map.md](clash-verge-ui-map.md) | Verge UI 映射 |

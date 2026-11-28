@@ -2,7 +2,7 @@
 
 **Windows-only**：以 **Argus（GPUI）** 为 UI 真源，重做 Clash Verge Rev 的 Windows UI 层。
 
-本仓是 **docs + scaffold + M1 GPUI 壳**（Rust workspace），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
+本仓是 **docs + scaffold + M1 GPUI 壳 + P1 实时数据面**（Rust workspace），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
 
 | | |
 |--|--|
@@ -32,14 +32,14 @@ cd X:\code\clash-verge-argus-ui
 
 可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run`。
 
-### M1 Demo
+### Demo（M1 壳 + P1 数据面）
 
-1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView）。  
-2. 侧栏切换 Home / Proxies / Connections / Settings。  
-3. 顶部概况带见 stub 上下行速率跳动；Proxies 页滚轮虚拟表。  
-4. 状态栏可观察：traffic tick 增加 vitals/table 计数，**不**因采样刷新 nav。  
+1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView；默认 `auto`，无 Mihomo 则 `fallback-stub`）。  
+2. 侧栏切换 Home / Proxies / Connections / Settings；侧栏底部与概况带速率同源。  
+3. Connections 页滚轮虚拟表；工具栏可点击 cycle `auto → mihomo → stub`。  
+4. 接真源：`.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`（可选 `-MihomoSecret`）。  
 
-细节：[`agentdocs/m1-gpui-shell.md`](agentdocs/m1-gpui-shell.md)。
+细节：[`agentdocs/p1-realtime-data.md`](agentdocs/p1-realtime-data.md) · [`agentdocs/m1-gpui-shell.md`](agentdocs/m1-gpui-shell.md)。
 
 ### M1 截图
 
@@ -49,10 +49,10 @@ cd X:\code\clash-verge-argus-ui
 
 ```
 crates/cvau-shell   # Windows GPUI 壳入口（bin: cvau）
-crates/cvau-host    # UiSnapshot / Host stub tick
+crates/cvau-host    # UiSnapshot / MihomoClient / Host tick
 crates/cvau-ui      # Desktop / nav / theme / regions / tables
 docs/               # 用户可读可执行计划
-agentdocs/          # 开发迭代流程 + 分析原稿 + M1 说明
+agentdocs/          # 开发迭代流程 + 分析原稿 + M1/P1 说明
 scripts/            # PowerShell 门禁
 .github/workflows/  # ci · release-draft
 ```
@@ -62,8 +62,9 @@ scripts/            # PowerShell 门禁
 | 文档 | 说明 |
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
-| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→PR |
-| **[M1 GPUI 壳](agentdocs/m1-gpui-shell.md)** | 本里程碑范围与跑法 |
+| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main |
+| **[P1 实时数据面](agentdocs/p1-realtime-data.md)** | Mihomo 配置、Connections、fallback |
+| **[M1 GPUI 壳](agentdocs/m1-gpui-shell.md)** | 壳里程碑范围与跑法 |
 | **[Agent 文档索引](agentdocs/README.md)** | agentdocs 总览 |
 | [Argus UI 体系](agentdocs/argus-ui-system.md) | 分析原稿 |
 | [Verge UI 映射](agentdocs/clash-verge-ui-map.md) | 分析原稿 |
@@ -77,5 +78,5 @@ scripts/            # PowerShell 门禁
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。**M1**：crates.io `gpui` 0.2.2 真窗 + 导航 + stub 流量/代理虚拟表 + Argus 语义 token + 区域失效账本。下一步：契约冻结深化 → 真接 Mihomo → 补全列表/曲线。  
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1** 壳已合入；**P1** 统一实时数据面（Mihomo `/connections` + fallback/stub、Connections 虚拟表、侧栏/概况带同源）。下一步：Logs / 代理真源 / 流量曲线。  
 Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。

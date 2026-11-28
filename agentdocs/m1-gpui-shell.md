@@ -13,7 +13,7 @@
 | 区域失效 | `regions::RegionLedger`：traffic → Vitals；proxy 值 → TableBody；navigate → Nav/Page；scroll 只记 TableBody |
 | Theme token | `theme::Palette` 对齐 Argus light/dark accent/upload/download/danger |
 | 外置编辑器 | **不做**（D3b） |
-| 真 Mihomo | **不做**（stub 契约；D1a 基线后续接） |
+| 真 Mihomo | M1 **不做**；已由 **P1** 接 `/connections` — 见 [`p1-realtime-data.md`](p1-realtime-data.md) |
 
 ## 截图
 

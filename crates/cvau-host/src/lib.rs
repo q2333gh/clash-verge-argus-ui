@@ -1,13 +1,22 @@
 //! Rust 宿主：统一 Mihomo/业务状态，向 GPUI 提供快照切片。
 //!
-//! M1：契约占位 + stub 流量/代理；尚未接真实 Mihomo（D1a 上游基线契约可后接）。
+//! P1：流量/连接优先接真 Mihomo REST；不可用则清晰 fallback + 可切换 stub。
+//! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
+
+mod config;
+mod mihomo;
+
+pub use config::{ActiveSource, DataSourceKind, HostConfig};
+pub use mihomo::MihomoClient;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// 代理行（stub DTO；对齐上游 proxies 摘要，非完整契约）。
+use mihomo::ConnectionsPayload;
+
+/// 代理行（stub / 后续真 proxies DTO）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyRow {
     pub name: String,
@@ -16,16 +25,37 @@ pub struct ProxyRow {
     pub selected: bool,
 }
 
-/// 宿主侧 UI 快照（流量 / 连接 / 代理等）。
+/// 连接行（对齐 Mihomo `/connections` 摘要）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionRow {
+    pub id: String,
+    pub host: String,
+    pub network: String,
+    pub process: String,
+    pub chain: String,
+    pub rule: String,
+    pub upload: u64,
+    pub download: u64,
+}
+
+/// 宿主侧 UI 快照（流量 / 连接 / 代理等）——侧栏与概况带读同一份。
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiSnapshot {
     pub traffic_up: u64,
     pub traffic_down: u64,
-    /// 瞬时速率（字节/秒），概况带用。
+    /// 瞬时速率（字节/秒），概况带与侧栏共用。
     pub up_rate: u64,
     pub down_rate: u64,
     pub memory_bytes: u64,
     pub proxies: Vec<ProxyRow>,
+    pub connections: Vec<ConnectionRow>,
+    /// 生效数据面。
+    pub active_source: ActiveSource,
+    /// 配置意图（auto/mihomo/stub）。
+    pub configured_source: DataSourceKind,
+    /// 人类可读：URL / fallback 原因。
+    pub source_detail: String,
+    /// 兼容旧字段：`active_source.is_stub()`。
     pub stub: bool,
     pub tick: u64,
 }
@@ -46,6 +76,10 @@ impl UiSnapshot {
             down_rate: 0,
             memory_bytes: 64 * 1024 * 1024,
             proxies: stub_proxies(48),
+            connections: stub_connections(64),
+            active_source: ActiveSource::Stub,
+            configured_source: DataSourceKind::Stub,
+            source_detail: "stub".into(),
             stub: true,
             tick: 0,
         }
@@ -73,7 +107,77 @@ fn stub_proxies(n: usize) -> Vec<ProxyRow> {
         .collect()
 }
 
-/// 宿主：持有快照；M1 用本地时钟驱动 stub 流量。
+fn stub_connections(n: usize) -> Vec<ConnectionRow> {
+    (0..n)
+        .map(|i| ConnectionRow {
+            id: format!("stub-{i:04}"),
+            host: format!("host-{}.example", i % 17),
+            network: if i % 2 == 0 { "tcp" } else { "udp" }.into(),
+            process: if i % 4 == 0 {
+                "chrome.exe".into()
+            } else if i % 4 == 1 {
+                "Code.exe".into()
+            } else {
+                "—".into()
+            },
+            chain: if i % 3 == 0 {
+                "DIRECT".into()
+            } else {
+                format!("node-{:02}", (i % 12) + 1)
+            },
+            rule: if i % 5 == 0 { "MATCH" } else { "DOMAIN" }.into(),
+            upload: (i as u64 * 1_337) % 50_000,
+            download: (i as u64 * 8_191) % 200_000,
+        })
+        .collect()
+}
+
+fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
+    payload
+        .connections
+        .iter()
+        .map(|c| {
+            let host = if c.metadata.host.is_empty() {
+                if c.metadata.destination_ip.is_empty() {
+                    "—".into()
+                } else {
+                    format!(
+                        "{}:{}",
+                        c.metadata.destination_ip, c.metadata.destination_port
+                    )
+                }
+            } else {
+                c.metadata.host.clone()
+            };
+            let chain = c.chains.last().cloned().unwrap_or_else(|| "—".into());
+            let rule = if c.rule_payload.is_empty() {
+                c.rule.clone()
+            } else {
+                format!("{} ({})", c.rule, c.rule_payload)
+            };
+            ConnectionRow {
+                id: c.id.clone(),
+                host,
+                network: if c.metadata.network.is_empty() {
+                    c.metadata.typ.clone()
+                } else {
+                    c.metadata.network.clone()
+                },
+                process: if c.metadata.process.is_empty() {
+                    "—".into()
+                } else {
+                    c.metadata.process.clone()
+                },
+                chain,
+                rule,
+                upload: c.upload,
+                download: c.download,
+            }
+        })
+        .collect()
+}
+
+/// 宿主：持有快照；P1 支持 Mihomo REST / stub / auto-fallback。
 #[derive(Debug, Clone)]
 pub struct Host {
     inner: Arc<Mutex<HostInner>>,
@@ -81,11 +185,19 @@ pub struct Host {
 
 #[derive(Debug)]
 struct HostInner {
+    config: HostConfig,
+    client: Option<MihomoClient>,
     snapshot: UiSnapshot,
     started: Instant,
     last_up: u64,
     last_down: u64,
     last_sample: Instant,
+    /// Mihomo 累计字节（用于差分速率）。
+    mihomo_last_up: Option<u64>,
+    mihomo_last_down: Option<u64>,
+    mihomo_last_at: Option<Instant>,
+    /// 连续失败次数（auto 用）。
+    fail_streak: u32,
 }
 
 impl Default for Host {
@@ -96,15 +208,134 @@ impl Default for Host {
 
 impl Host {
     pub fn new() -> Self {
+        Self::with_config(HostConfig::from_env())
+    }
+
+    pub fn with_config(config: HostConfig) -> Self {
+        let client = match config.source {
+            DataSourceKind::Stub => None,
+            DataSourceKind::Auto | DataSourceKind::Mihomo => Some(MihomoClient::new(
+                config.mihomo_url.clone(),
+                config.mihomo_secret.clone(),
+            )),
+        };
+
+        let mut snapshot = UiSnapshot::placeholder();
+        snapshot.configured_source = config.source;
+        snapshot.active_source = match config.source {
+            DataSourceKind::Stub => ActiveSource::Stub,
+            DataSourceKind::Mihomo => ActiveSource::Mihomo,
+            DataSourceKind::Auto => ActiveSource::Mihomo, // 首 tick 再探活
+        };
+        snapshot.stub = snapshot.active_source.is_stub();
+        snapshot.source_detail = match config.source {
+            DataSourceKind::Stub => "forced stub (--stub / CVAU_DATA_SOURCE=stub)".into(),
+            DataSourceKind::Mihomo => format!("mihomo {}", config.mihomo_url),
+            DataSourceKind::Auto => format!("auto → try {}", config.mihomo_url),
+        };
+
+        // Auto/Mihomo：启动时轻量探活，失败则立即标明 fallback（Auto）或错误（Mihomo）。
+        if let Some(ref c) = client {
+            match c.probe() {
+                Ok(body) => {
+                    let ver = body.chars().take(80).collect::<String>();
+                    snapshot.active_source = ActiveSource::Mihomo;
+                    snapshot.stub = false;
+                    snapshot.source_detail = format!("mihomo {} · {ver}", c.base());
+                    snapshot.connections.clear();
+                }
+                Err(e) => match config.source {
+                    DataSourceKind::Auto => {
+                        snapshot.active_source = ActiveSource::FallbackStub;
+                        snapshot.stub = true;
+                        snapshot.source_detail =
+                            format!("fallback-stub · Mihomo 不可用 ({}): {e}", c.base());
+                    }
+                    DataSourceKind::Mihomo => {
+                        snapshot.active_source = ActiveSource::Mihomo;
+                        snapshot.stub = false;
+                        snapshot.source_detail = format!("mihomo ERROR · {}: {e}", c.base());
+                        snapshot.connections.clear();
+                        snapshot.proxies.clear();
+                    }
+                    DataSourceKind::Stub => {}
+                },
+            }
+        }
+
         let now = Instant::now();
         Self {
             inner: Arc::new(Mutex::new(HostInner {
-                snapshot: UiSnapshot::placeholder(),
+                config,
+                client,
+                snapshot,
                 started: now,
                 last_up: 0,
                 last_down: 0,
                 last_sample: now,
+                mihomo_last_up: None,
+                mihomo_last_down: None,
+                mihomo_last_at: None,
+                fail_streak: 0,
             })),
+        }
+    }
+
+    pub fn config(&self) -> HostConfig {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .clone()
+    }
+
+    /// 运行时切换数据源（UI / CLI 热切）。
+    pub fn set_source_kind(&self, kind: DataSourceKind) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.source = kind;
+        g.snapshot.configured_source = kind;
+        g.fail_streak = 0;
+        match kind {
+            DataSourceKind::Stub => {
+                g.client = None;
+                g.snapshot.active_source = ActiveSource::Stub;
+                g.snapshot.stub = true;
+                g.snapshot.source_detail = "forced stub".into();
+                g.snapshot.proxies = stub_proxies(48);
+                g.snapshot.connections = stub_connections(64);
+                g.mihomo_last_up = None;
+                g.mihomo_last_down = None;
+                g.mihomo_last_at = None;
+            }
+            DataSourceKind::Auto | DataSourceKind::Mihomo => {
+                let client =
+                    MihomoClient::new(g.config.mihomo_url.clone(), g.config.mihomo_secret.clone());
+                match client.probe() {
+                    Ok(body) => {
+                        let ver = body.chars().take(80).collect::<String>();
+                        g.snapshot.active_source = ActiveSource::Mihomo;
+                        g.snapshot.stub = false;
+                        g.snapshot.source_detail = format!("mihomo {} · {ver}", client.base());
+                        g.snapshot.connections.clear();
+                    }
+                    Err(e) => {
+                        if kind == DataSourceKind::Auto {
+                            g.snapshot.active_source = ActiveSource::FallbackStub;
+                            g.snapshot.stub = true;
+                            g.snapshot.source_detail =
+                                format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
+                            g.snapshot.proxies = stub_proxies(48);
+                            g.snapshot.connections = stub_connections(64);
+                        } else {
+                            g.snapshot.active_source = ActiveSource::Mihomo;
+                            g.snapshot.stub = false;
+                            g.snapshot.source_detail =
+                                format!("mihomo ERROR · {}: {e}", client.base());
+                        }
+                    }
+                }
+                g.client = Some(client);
+            }
         }
     }
 
@@ -116,41 +347,188 @@ impl Host {
             .clone()
     }
 
-    /// 推进 stub 采样：模拟上下行字节与速率；代理 delay 轻微抖动。
-    /// 返回是否发生了「流量类」变更（供区域失效演示）。
+    /// 推进采样。返回按因失效提示（供 RegionLedger）。
     pub fn tick(&self) -> TickOutcome {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let elapsed = g.started.elapsed().as_secs_f64();
-        let wave = (elapsed * 1.7).sin().abs();
-        let wave2 = (elapsed * 1.1 + 0.8).cos().abs();
+        match g.config.source {
+            DataSourceKind::Stub => tick_stub(&mut g),
+            DataSourceKind::Auto => {
+                if g.snapshot.active_source == ActiveSource::FallbackStub && g.fail_streak >= 3 {
+                    // 已 fallback：多数时间走 stub，偶尔重试探活（每 8 tick）
+                    if g.snapshot.tick % 8 == 0 {
+                        if let Some(ref client) = g.client.clone() {
+                            if client.probe().is_ok() {
+                                g.fail_streak = 0;
+                                g.snapshot.active_source = ActiveSource::Mihomo;
+                                g.snapshot.stub = false;
+                                g.snapshot.source_detail =
+                                    format!("mihomo recovered · {}", client.base());
+                                return tick_mihomo(&mut g);
+                            }
+                        }
+                    }
+                    tick_stub(&mut g)
+                } else {
+                    let out = tick_mihomo(&mut g);
+                    if g.snapshot.active_source == ActiveSource::FallbackStub {
+                        // 刚失败切 stub 已在 tick_mihomo 填好 detail
+                    }
+                    out
+                }
+            }
+            DataSourceKind::Mihomo => tick_mihomo(&mut g),
+        }
+    }
+}
 
-        let up_rate = (12_000.0 + wave * 180_000.0) as u64;
-        let down_rate = (40_000.0 + wave2 * 520_000.0) as u64;
+fn tick_stub(g: &mut HostInner) -> TickOutcome {
+    let elapsed = g.started.elapsed().as_secs_f64();
+    let wave = (elapsed * 1.7).sin().abs();
+    let wave2 = (elapsed * 1.1 + 0.8).cos().abs();
 
-        let dt = g.last_sample.elapsed().as_secs_f64().max(0.001);
-        g.snapshot.traffic_up = g.last_up.saturating_add((up_rate as f64 * dt) as u64);
-        g.snapshot.traffic_down = g.last_down.saturating_add((down_rate as f64 * dt) as u64);
-        g.snapshot.up_rate = up_rate;
-        g.snapshot.down_rate = down_rate;
-        g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
-        g.last_up = g.snapshot.traffic_up;
-        g.last_down = g.snapshot.traffic_down;
-        g.last_sample = Instant::now();
+    let up_rate = (12_000.0 + wave * 180_000.0) as u64;
+    let down_rate = (40_000.0 + wave2 * 520_000.0) as u64;
 
-        // 代理表：仅 delay 抖动，行集合不变——traffic tick 不重建整表结构。
-        let t = g.snapshot.tick;
-        for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
-            if let Some(d) = row.delay_ms.as_mut() {
-                let jitter = ((t as u32 + i as u32 * 3) % 11) as i32 - 5;
-                let next = (*d as i32 + jitter).clamp(10, 800) as u32;
-                *d = next;
+    let dt = g.last_sample.elapsed().as_secs_f64().max(0.001);
+    g.snapshot.traffic_up = g.last_up.saturating_add((up_rate as f64 * dt) as u64);
+    g.snapshot.traffic_down = g.last_down.saturating_add((down_rate as f64 * dt) as u64);
+    g.snapshot.up_rate = up_rate;
+    g.snapshot.down_rate = down_rate;
+    g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
+    g.last_up = g.snapshot.traffic_up;
+    g.last_down = g.snapshot.traffic_down;
+    g.last_sample = Instant::now();
+
+    if g.snapshot.proxies.is_empty() {
+        g.snapshot.proxies = stub_proxies(48);
+    }
+    if g.snapshot.connections.is_empty() {
+        g.snapshot.connections = stub_connections(64);
+    }
+
+    let t = g.snapshot.tick;
+    for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+        if let Some(d) = row.delay_ms.as_mut() {
+            let jitter = ((t as u32 + i as u32 * 3) % 11) as i32 - 5;
+            *d = (*d as i32 + jitter).clamp(10, 800) as u32;
+        }
+    }
+    for (i, row) in g.snapshot.connections.iter_mut().enumerate() {
+        row.upload = row.upload.saturating_add(((t + i as u64) % 97) * 16);
+        row.download = row.download.saturating_add(((t + i as u64) % 131) * 48);
+    }
+
+    if g.snapshot.active_source != ActiveSource::FallbackStub {
+        g.snapshot.active_source = ActiveSource::Stub;
+        g.snapshot.stub = true;
+    }
+
+    TickOutcome {
+        traffic_changed: true,
+        proxy_values_changed: true,
+        proxy_structure_changed: false,
+        connections_values_changed: true,
+        connections_structure_changed: false,
+    }
+}
+
+fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
+    let client = match g.client.clone() {
+        Some(c) => c,
+        None => {
+            g.snapshot.source_detail = "mihomo client missing".into();
+            return tick_stub(g);
+        }
+    };
+
+    match client.fetch_connections() {
+        Ok(payload) => {
+            g.fail_streak = 0;
+            let prev_ids: Vec<String> = g
+                .snapshot
+                .connections
+                .iter()
+                .map(|c| c.id.clone())
+                .collect();
+            let new_rows = map_connections(&payload);
+            let structure_changed = {
+                let new_ids: Vec<_> = new_rows.iter().map(|c| c.id.clone()).collect();
+                new_ids != prev_ids
+            };
+
+            let now = Instant::now();
+            let (up_rate, down_rate) =
+                match (g.mihomo_last_up, g.mihomo_last_down, g.mihomo_last_at) {
+                    (Some(lu), Some(ld), Some(at)) => {
+                        let dt = now.duration_since(at).as_secs_f64().max(0.001);
+                        let du = payload.upload_total.saturating_sub(lu) as f64 / dt;
+                        let dd = payload.download_total.saturating_sub(ld) as f64 / dt;
+                        (du as u64, dd as u64)
+                    }
+                    _ => (0, 0),
+                };
+            g.mihomo_last_up = Some(payload.upload_total);
+            g.mihomo_last_down = Some(payload.download_total);
+            g.mihomo_last_at = Some(now);
+
+            g.snapshot.traffic_up = payload.upload_total;
+            g.snapshot.traffic_down = payload.download_total;
+            g.snapshot.up_rate = up_rate;
+            g.snapshot.down_rate = down_rate;
+            g.snapshot.connections = new_rows;
+            g.snapshot.active_source = ActiveSource::Mihomo;
+            g.snapshot.stub = false;
+            g.snapshot.source_detail = format!(
+                "mihomo {} · {} conns",
+                client.base(),
+                g.snapshot.connections.len()
+            );
+            g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
+            g.last_sample = now;
+
+            // 代理仍 stub（P1 焦点：流量+连接）；delay 轻抖不改结构。
+            if g.snapshot.proxies.is_empty() {
+                g.snapshot.proxies = stub_proxies(48);
+            }
+            let t = g.snapshot.tick;
+            for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+                if let Some(d) = row.delay_ms.as_mut() {
+                    let jitter = ((t as u32 + i as u32 * 3) % 11) as i32 - 5;
+                    *d = (*d as i32 + jitter).clamp(10, 800) as u32;
+                }
+            }
+
+            TickOutcome {
+                traffic_changed: true,
+                proxy_values_changed: true,
+                proxy_structure_changed: false,
+                connections_values_changed: true,
+                connections_structure_changed: structure_changed,
             }
         }
-
-        TickOutcome {
-            traffic_changed: true,
-            proxy_values_changed: true,
-            proxy_structure_changed: false,
+        Err(e) => {
+            g.fail_streak = g.fail_streak.saturating_add(1);
+            match g.config.source {
+                DataSourceKind::Auto => {
+                    g.snapshot.active_source = ActiveSource::FallbackStub;
+                    g.snapshot.stub = true;
+                    g.snapshot.source_detail =
+                        format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
+                    tick_stub(g)
+                }
+                DataSourceKind::Mihomo => {
+                    g.snapshot.source_detail = format!("mihomo ERROR · {}: {e}", client.base());
+                    g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
+                    TickOutcome {
+                        traffic_changed: false,
+                        proxy_values_changed: false,
+                        proxy_structure_changed: false,
+                        connections_values_changed: false,
+                        connections_structure_changed: false,
+                    }
+                }
+                DataSourceKind::Stub => tick_stub(g),
+            }
         }
     }
 }
@@ -160,12 +538,17 @@ impl Host {
 pub struct TickOutcome {
     pub traffic_changed: bool,
     pub proxy_values_changed: bool,
-    /// 行增删/排序键变化；M1 stub 恒为 false。
+    /// 行增删/排序键变化。
     pub proxy_structure_changed: bool,
+    pub connections_values_changed: bool,
+    pub connections_structure_changed: bool,
 }
 
 /// 建议的采样间隔（UI 定时器用）。
 pub const STUB_TICK: Duration = Duration::from_millis(500);
+
+/// 真源采样间隔（可与 stub 相同）。
+pub const LIVE_TICK: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
 mod tests {
@@ -175,20 +558,25 @@ mod tests {
     fn placeholder_is_stub() {
         assert!(UiSnapshot::placeholder().stub);
         assert!(!UiSnapshot::placeholder().proxies.is_empty());
+        assert!(!UiSnapshot::placeholder().connections.is_empty());
     }
 
     #[test]
-    fn tick_advances_traffic_without_restructuring_proxies() {
-        let host = Host::new();
+    fn stub_tick_advances_traffic_without_restructuring() {
+        let host = Host::with_config(HostConfig::stub_only());
         let before = host.snapshot();
         let n = before.proxies.len();
+        let cn = before.connections.len();
         let names: Vec<_> = before.proxies.iter().map(|p| p.name.clone()).collect();
+        let ids: Vec<_> = before.connections.iter().map(|c| c.id.clone()).collect();
         std::thread::sleep(Duration::from_millis(20));
         let out = host.tick();
         let after = host.snapshot();
         assert!(out.traffic_changed);
         assert!(!out.proxy_structure_changed);
+        assert!(!out.connections_structure_changed);
         assert_eq!(after.proxies.len(), n);
+        assert_eq!(after.connections.len(), cn);
         assert_eq!(
             after
                 .proxies
@@ -197,7 +585,40 @@ mod tests {
                 .collect::<Vec<_>>(),
             names
         );
+        assert_eq!(
+            after
+                .connections
+                .iter()
+                .map(|c| c.id.clone())
+                .collect::<Vec<_>>(),
+            ids
+        );
         assert!(after.tick > before.tick);
         assert!(after.traffic_up >= before.traffic_up || after.up_rate > 0);
+        assert_eq!(after.active_source, ActiveSource::Stub);
+    }
+
+    #[test]
+    fn auto_fallback_when_mihomo_unreachable() {
+        let mut cfg = HostConfig::stub_only();
+        cfg.source = DataSourceKind::Auto;
+        cfg.mihomo_url = "http://127.0.0.1:1".into(); // 必失败
+        let host = Host::with_config(cfg);
+        let snap = host.snapshot();
+        assert!(snap.stub);
+        assert_eq!(snap.active_source, ActiveSource::FallbackStub);
+        assert!(snap.source_detail.contains("fallback-stub"));
+        let out = host.tick();
+        assert!(out.traffic_changed);
+        assert!(!host.snapshot().connections.is_empty());
+    }
+
+    #[test]
+    fn set_source_kind_to_stub() {
+        let host = Host::with_config(HostConfig::stub_only());
+        host.set_source_kind(DataSourceKind::Stub);
+        assert_eq!(host.snapshot().active_source, ActiveSource::Stub);
+        host.tick();
+        assert!(host.snapshot().stub);
     }
 }
