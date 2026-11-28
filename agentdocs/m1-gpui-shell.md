@@ -15,6 +15,10 @@
 | 外置编辑器 | **不做**（D3b） |
 | 真 Mihomo | **不做**（stub 契约；D1a 基线后续接） |
 
+## 截图
+
+![M1 stub](../docs/screenshots/m1-stub.png)
+
 ## 如何跑 Demo
 
 ```powershell

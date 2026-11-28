@@ -41,6 +41,10 @@ cd X:\code\clash-verge-argus-ui
 
 细节：[`agentdocs/m1-gpui-shell.md`](agentdocs/m1-gpui-shell.md)。
 
+### M1 截图
+
+![M1 stub — 侧栏 + 概况带 + 代理表](docs/screenshots/m1-stub.png)
+
 ## 仓库布局
 
 ```
