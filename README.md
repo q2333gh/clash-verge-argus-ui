@@ -42,9 +42,9 @@ cd X:\code\clash-verge-argus-ui
 
 细节：[`agentdocs/p3c-mode-proxy-tray.md`](agentdocs/p3c-mode-proxy-tray.md) · [`agentdocs/p3b-logs-rules-curve.md`](agentdocs/p3b-logs-rules-curve.md) · [`agentdocs/p2-settings-shell.md`](agentdocs/p2-settings-shell.md)。
 
-### M1 截图
+### UI 截图（P3d）
 
-![M1 stub — 侧栏 + 概况带 + 代理表](docs/screenshots/m1-stub.png)
+![P3d Proxies — 侧栏 + 概况带 + 代理表](docs/screenshots/latest.png)
 
 ## 仓库布局
 
