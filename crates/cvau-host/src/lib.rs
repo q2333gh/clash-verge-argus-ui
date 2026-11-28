@@ -10,6 +10,7 @@
 //! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
 //! P3g：tiny-skia 曲线（UI）· 测速进度/并行 · Profiles 定时刷新订阅。
 //! P3h：TUN `PATCH /configs` tun.enable · stub 本地模拟 + 管理员/驱动说明。
+//! Profiles Verge 级：远程订阅 / 本地导入 / 启用热加载 / 删除 · subscription-userinfo。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -28,13 +29,16 @@ pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use logs::{LogPayload, LogsFeed};
 pub use mihomo::MihomoClient;
 pub use profiles::{
-    ensure_profiles_dir, list_profiles, open_profile_in_editor, open_profiles_directory,
-    profiles_dir, resolve_subscription_url, update_subscription, update_subscription_stub,
-    ProfileKind, ProfileRow, ProfileUpdateResult,
+    activate_profile, add_subscription_from_clipboard, add_subscription_from_url, delete_profile,
+    ensure_profiles_dir, import_local_file, import_local_via_dialog, list_profiles,
+    open_profile_in_editor, open_profiles_directory, parse_subscription_userinfo, profiles_dir,
+    resolve_subscription_url, update_subscription, update_subscription_stub, ProfileAddResult,
+    ProfileKind, ProfileRow, ProfileUpdateResult, SubscriptionUserInfo,
 };
 pub use settings::{
-    config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
-    open_settings_in_editor, save_settings, settings_path, AppSettings,
+    active_profile_name, config_dir, ensure_config_dir, load_settings, open_config_directory,
+    open_in_external_editor, open_settings_in_editor, save_settings, set_active_profile_name,
+    settings_path, AppSettings,
 };
 pub use sys_theme::system_prefers_dark;
 #[cfg(windows)]
@@ -1078,6 +1082,41 @@ impl Host {
             .unwrap_or_else(|e| e.into_inner())
             .config
             .profile_auto_refresh_secs
+    }
+
+    /// 启用 profile：本地标记 + 若有 Mihomo 则 `PUT /configs` payload 热加载。
+    pub fn activate_profile(&self, path: &std::path::Path) -> Result<String, String> {
+        let (client, stub) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (g.client.clone(), g.snapshot.stub || g.client.is_none())
+        };
+        let result = if stub {
+            profiles::activate_profile(path, None)
+        } else {
+            profiles::activate_profile(path, client.as_ref())
+        };
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &result {
+            Ok(msg) => {
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: true,
+                    message: msg.clone(),
+                });
+                // 热加载后尽快刷代理/规则
+                g.proxy_refresh_countdown = 0;
+                g.rules_refresh_countdown = 0;
+                g.mode_refresh_countdown = 0;
+            }
+            Err(e) => {
+                // 可能已本地标记但仍热加载失败
+                let local_ok = e.contains("已标记启用");
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: local_ok,
+                    message: e.clone(),
+                });
+            }
+        }
+        result
     }
 
     /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。

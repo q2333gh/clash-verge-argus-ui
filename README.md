@@ -72,7 +72,7 @@ cd X:\code\clash-verge-argus-ui
 3. 顶栏：**Global / Rule / Direct** 模式切换（`PATCH /configs`）；Proxies **点行选节点**（失败见底栏）。  
 4. Home D4c：概况数字 + **迷你流量曲线** + Mode / TUN；**真 Windows 托盘**（显隐/退出）。  
 5. Settings：**系统代理**（WinINET）+ **TUN**（需管理员/wintun 时底栏提示；无核心为演示）+ **Debug overlay**（默认关）。  
-6. Connections / Proxies / Logs / Rules 虚拟表；Profiles 本地目录；Rules 外置编辑。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
+6. Connections / Proxies / Logs / Rules 虚拟表；Profiles Verge 级（订阅/导入/启用热加载/删除）；Rules 外置编辑。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
 
 细节：[`agentdocs/ui-polish-debug-overlay.md`](agentdocs/ui-polish-debug-overlay.md) · [`agentdocs/p3h-tun-mode.md`](agentdocs/p3h-tun-mode.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
 
@@ -102,6 +102,7 @@ agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
 | **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main→**Release 池** |
 | **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release` / **`publish-release`**、Release 池召唤、安装运行联 Mihomo |
+| **[Verge 级 Profiles](agentdocs/verge-profiles.md)** | 远程订阅 / 导入 / 启用 PUT payload / 删除 · userinfo |
 | **[UI 打磨 / Debug overlay](agentdocs/ui-polish-debug-overlay.md)** | 默认隐藏调试条 · 已完成 vs 仍缺 |
 | **[P3d profiles/tray](agentdocs/p3d-profiles-real-tray.md)** | 真托盘、Profiles 本地目录 |
 | **[P3c mode/select/tray](agentdocs/p3c-mode-proxy-tray.md)** | 代理模式、选节点、托盘 stub |
