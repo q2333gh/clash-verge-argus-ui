@@ -46,6 +46,9 @@ pub struct AppSettings {
     /// Profiles 定时刷新订阅间隔（秒）。`0` = 关闭；常见 3600 / 21600 / 86400。
     #[serde(default)]
     pub profile_auto_refresh_secs: u64,
+    /// 当前启用的 profile 文件名（`profiles/` 下相对名）；无则 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
 }
 
 fn default_theme() -> String {
@@ -76,6 +79,7 @@ impl Default for AppSettings {
             debug_overlay: false,
             system_proxy: false,
             profile_auto_refresh_secs: 0,
+            active_profile: None,
         }
     }
 }
@@ -114,7 +118,31 @@ impl AppSettings {
                 self.mihomo_secret = None;
             }
         }
+        if let Some(p) = &self.active_profile {
+            let t = p.trim();
+            if t.is_empty() {
+                self.active_profile = None;
+            } else if t != p.as_str() {
+                self.active_profile = Some(t.to_string());
+            }
+        }
     }
+}
+
+/// 当前启用 profile 文件名（settings.json）。
+pub fn active_profile_name() -> Option<String> {
+    load_settings().active_profile.filter(|s| !s.is_empty())
+}
+
+/// 写入当前启用 profile；`None` 清空。
+pub fn set_active_profile_name(name: Option<&str>) -> std::io::Result<()> {
+    let mut s = load_settings();
+    s.active_profile = name
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_string());
+    save_settings(&s)?;
+    Ok(())
 }
 
 /// `%LOCALAPPDATA%\clash-verge-argus-ui`（无 LOCALAPPDATA 时回退到当前目录下 `.cvau`）。
@@ -145,13 +173,17 @@ pub fn load_settings() -> AppSettings {
 
 pub fn load_settings_from(path: &Path) -> AppSettings {
     match fs::read_to_string(path) {
-        Ok(raw) => match serde_json::from_str::<AppSettings>(&raw) {
-            Ok(mut s) => {
-                s.normalize();
-                s
+        Ok(raw) => {
+            // PowerShell Set-Content -Encoding UTF8 常带 BOM；剥掉再解析。
+            let raw = raw.trim_start_matches('\u{feff}');
+            match serde_json::from_str::<AppSettings>(raw) {
+                Ok(mut s) => {
+                    s.normalize();
+                    s
+                }
+                Err(_) => AppSettings::default(),
             }
-            Err(_) => AppSettings::default(),
-        },
+        }
         Err(_) => AppSettings::default(),
     }
 }
@@ -287,5 +319,16 @@ mod tests {
         let _ = fs::remove_file(&path);
         let s = load_settings_from(&path);
         assert_eq!(s, AppSettings::default());
+    }
+
+    #[test]
+    fn load_strips_utf8_bom() {
+        let path = temp_settings_path();
+        let body = "\u{feff}{\"theme\":\"dark\",\"active_profile\":\"a.yaml\"}\n";
+        fs::write(&path, body).unwrap();
+        let s = load_settings_from(&path);
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.active_profile.as_deref(), Some("a.yaml"));
+        let _ = fs::remove_file(&path);
     }
 }

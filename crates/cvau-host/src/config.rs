@@ -311,6 +311,8 @@ impl HostConfig {
 
     /// 从当前 HostConfig 抽出可落盘的 AppSettings（不含 CLI/env 覆盖意图——UI 应用层写入）。
     pub fn to_app_settings(&self) -> AppSettings {
+        // 保留仅由 Profiles 页维护的 active_profile，避免 persist 其它设置时抹掉。
+        let existing = settings::load_settings();
         AppSettings {
             theme: self.theme.clone(),
             locale: self.locale.clone(),
@@ -321,6 +323,7 @@ impl HostConfig {
             debug_overlay: self.debug_overlay,
             system_proxy: self.system_proxy,
             profile_auto_refresh_secs: self.profile_auto_refresh_secs,
+            active_profile: existing.active_profile,
         }
     }
 }
@@ -368,6 +371,7 @@ mod tests {
             debug_overlay: false,
             system_proxy: false,
             profile_auto_refresh_secs: 0,
+            active_profile: None,
         };
         let args = vec![
             "cvau".into(),

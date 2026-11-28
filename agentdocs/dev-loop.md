@@ -94,7 +94,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 13. **P3h（已落地）**：TUN Settings/Home 开关 · `PATCH /configs` tun.enable · stub 模拟 + 管理员/驱动说明 — [`p3h-tun-mode.md`](p3h-tun-mode.md)  
 14. **UI 打磨（进行中，未宣称完成）**：Debug overlay 默认关 · 侧栏/空态 · TUN 说明 — [`ui-polish-debug-overlay.md`](ui-polish-debug-overlay.md)  
 15. **图标 / i18n / Dark（已落地切片）**：侧栏 SVG · zh-CN/en · Dark 快速校对 — [`icons-i18n-dark.md`](icons-i18n-dark.md)  
-16. 下一步：Verge 级 Profiles · TUN 提权体验 · 全页 i18n / 暗色精修 · 虚拟表性能护栏
+16. **Verge 级 Profiles（已落地）**：远程订阅 / 导入 / 启用 `PUT /configs` payload / 删除 · userinfo — [`verge-profiles.md`](verge-profiles.md)  
+17. 下一步：TUN 提权体验 · 全页 i18n / 暗色精修 · enhance/provider · 虚拟表性能护栏
 
 ## 4. Crate / 目录约定（勿乱扩）
 

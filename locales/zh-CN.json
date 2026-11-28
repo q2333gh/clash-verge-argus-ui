@@ -25,5 +25,5 @@
   "empty.proxies.hint": "连接 Mihomo 核心后将显示节点列表",
   "empty.proxies.hint_debug": "接 Mihomo 后刷新，或切 stub 看占位列表",
   "empty.profiles.title": "还没有配置文件",
-  "empty.profiles.hint": "点「打开目录」放入 yaml/json 订阅文件即可。"
+  "empty.profiles.hint": "复制订阅 URL 后点「添加订阅」，或「导入」本地 yaml/json。"
 }

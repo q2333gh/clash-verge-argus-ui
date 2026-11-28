@@ -7,6 +7,7 @@
 //! - `GET /group/{name}/delay`：策略组批量测速
 //! - `/rules`：规则只读列表（失败则 Host 侧 stub）
 //! - `GET|PATCH /configs`：代理模式 rule/global/direct · TUN `tun.enable`
+//! - `PUT /configs?force=`：整份配置热加载（path 或 payload）
 //! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
 //! - `/logs`：日志流 — 见 [`crate::logs`]（HTTP 流 ≡ WS schema）
 //!
@@ -201,6 +202,64 @@ impl MihomoClient {
             if enable { "true" } else { "false" }
         );
         self.patch_configs_body(&url, &body)
+    }
+
+    /// `PUT /configs?force=` 用配置正文热加载（避开 SAFE_PATHS 对外部 path 的限制）。
+    pub fn put_configs_payload(&self, payload: &str, force: bool) -> Result<(), String> {
+        let url = if force {
+            format!("{}/configs?force=true", self.base)
+        } else {
+            format!("{}/configs", self.base)
+        };
+        let body = serde_json::json!({ "path": "", "payload": payload }).to_string();
+        self.put_configs_body(&url, &body)
+    }
+
+    /// `PUT /configs?force=` 按绝对路径重载（需落在 Mihomo SAFE_PATHS 内）。
+    pub fn put_configs_path(&self, path: &str, force: bool) -> Result<(), String> {
+        let url = if force {
+            format!("{}/configs?force=true", self.base)
+        } else {
+            format!("{}/configs", self.base)
+        };
+        let body = serde_json::json!({ "path": path, "payload": "" }).to_string();
+        self.put_configs_body(&url, &body)
+    }
+
+    fn put_configs_body(&self, url: &str, body: &str) -> Result<(), String> {
+        let req = self
+            .apply_auth(self.agent().put(url))
+            .set("Content-Type", "application/json");
+        match req.send_string(body) {
+            Ok(resp) => {
+                let status = resp.status();
+                let detail = resp.into_string().unwrap_or_default();
+                if (200..300).contains(&status) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "PUT {url}: HTTP {status}{}",
+                        if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {detail}")
+                        }
+                    ))
+                }
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                Err(format!(
+                    "PUT {url}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ))
+            }
+            Err(e) => Err(format!("PUT {url}: {e}")),
+        }
     }
 
     fn patch_configs_body(&self, url: &str, body: &str) -> Result<(), String> {
