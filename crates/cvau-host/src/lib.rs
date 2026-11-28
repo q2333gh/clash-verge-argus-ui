@@ -9,6 +9,7 @@
 //! P3e：Proxies 延迟测速 · Profiles 订阅真下载 · 系统代理（未接则 disabled 说明）。
 //! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
 //! P3g：tiny-skia 曲线（UI）· 测速进度/并行 · Profiles 定时刷新订阅。
+//! P3h：TUN `PATCH /configs` tun.enable · stub 本地模拟 + 管理员/驱动说明。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -227,6 +228,8 @@ pub struct UiSnapshot {
     pub home_show_cards: bool,
     /// Windows 系统代理是否由本应用设为开启（偏好；OS 实际状态以切换结果为准）。
     pub system_proxy: bool,
+    /// TUN 是否开启（真核心读/写 `configs.tun.enable`；stub 为本地模拟态）。
+    pub tun_enable: bool,
     /// 代理模式（Global / Rule / Direct）。
     pub proxy_mode: ProxyMode,
     /// 最近一次操作结果（选节点 / 切模式）；UI 状态条 / toast 读此字段。
@@ -302,6 +305,7 @@ impl UiSnapshot {
             rules: stub_rules(40),
             home_show_cards: false,
             system_proxy: false,
+            tun_enable: false,
             proxy_mode: ProxyMode::Rule,
             last_action: None,
             active_source: ActiveSource::Stub,
@@ -777,6 +781,62 @@ impl Host {
                     message: format!("mode 失败: {e}"),
                 });
                 Err(e)
+            }
+        }
+    }
+
+    pub fn tun_enabled(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot
+            .tun_enable
+    }
+
+    /// 开关 TUN（Mihomo `PATCH /configs` `tun.enable`；stub / 无核心仅改本地模拟态）。
+    ///
+    /// 真核心失败时返回 Err，由 UI 钉状态条错误色。stub 成功文案会提示需管理员权限与 wintun 驱动。
+    pub fn set_tun_enable(&self, enable: bool) -> Result<String, String> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.snapshot.stub || g.client.is_none() {
+            g.snapshot.tun_enable = enable;
+            let msg = if enable {
+                "TUN ON（stub 模拟）· 真核心需管理员权限与 wintun/驱动".to_string()
+            } else {
+                "TUN OFF（stub 模拟）".to_string()
+            };
+            g.snapshot.last_action = Some(ActionNotice {
+                ok: true,
+                message: msg.clone(),
+            });
+            return Ok(msg);
+        }
+        let client = g
+            .client
+            .clone()
+            .ok_or_else(|| "no mihomo client".to_string())?;
+        match client.patch_tun_enable(enable) {
+            Ok(()) => {
+                g.snapshot.tun_enable = enable;
+                g.mode_refresh_countdown = 0;
+                let msg = if enable {
+                    "TUN ON · PATCH /configs tun.enable".to_string()
+                } else {
+                    "TUN OFF · PATCH /configs tun.enable".to_string()
+                };
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: true,
+                    message: msg.clone(),
+                });
+                Ok(msg)
+            }
+            Err(e) => {
+                let msg = format!("TUN 失败: {e}");
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: false,
+                    message: msg.clone(),
+                });
+                Err(msg)
             }
         }
     }
@@ -1491,10 +1551,13 @@ fn drain_logs_feed(g: &mut HostInner) -> bool {
 fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
     if g.mode_refresh_countdown == 0 {
         g.mode_refresh_countdown = 10; // ~5s
-        match client.fetch_mode() {
-            Ok(mode) => {
-                let changed = g.snapshot.proxy_mode != mode;
+        match client.fetch_configs() {
+            Ok(cfg) => {
+                let mode = ProxyMode::parse(&cfg.mode).unwrap_or(ProxyMode::Rule);
+                let tun = cfg.tun.enable;
+                let changed = g.snapshot.proxy_mode != mode || g.snapshot.tun_enable != tun;
                 g.snapshot.proxy_mode = mode;
+                g.snapshot.tun_enable = tun;
                 changed
             }
             Err(_) => false,
@@ -1814,6 +1877,19 @@ mod tests {
             .filter(|p| p.group == group)
             .any(|p| p.name == name && p.selected));
         assert!(snap.last_action.as_ref().unwrap().ok);
+    }
+
+    #[test]
+    fn stub_set_tun_enable_simulates() {
+        let host = Host::with_config(HostConfig::stub_only());
+        assert!(!host.tun_enabled());
+        let msg = host.set_tun_enable(true).unwrap();
+        assert!(msg.contains("stub"));
+        assert!(host.tun_enabled());
+        assert!(host.snapshot().last_action.as_ref().unwrap().ok);
+        let msg = host.set_tun_enable(false).unwrap();
+        assert!(msg.contains("OFF"));
+        assert!(!host.tun_enabled());
     }
 
     #[test]

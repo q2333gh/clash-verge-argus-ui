@@ -424,7 +424,83 @@ impl Desktop {
                         div().text_xs().text_color(p.ink_3).child(
                             "最小 WinINET helper：写注册表 ProxyEnable/ProxyServer/ProxyOverride，\
                              再 InternetSetOption 刷新。端口取自 Mihomo mixed-port/port（stub 默认 7890）。\
-                             不含 PAC / RAS / TUN。代理模式仍用工具栏 Global/Rule/Direct。",
+                             不含 PAC / RAS。代理模式仍用工具栏 Global/Rule/Direct；TUN 见下方。",
+                        ),
+                    ),
+            )
+            // —— TUN ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("TUN 模式", p))
+                    .child(row_label(
+                        "状态",
+                        if self.snapshot.tun_enable {
+                            if self.snapshot.stub {
+                                "ON · stub 模拟".into()
+                            } else {
+                                "ON · configs.tun.enable".into()
+                            }
+                        } else if self.snapshot.stub {
+                            "OFF · stub 模拟".into()
+                        } else {
+                            "OFF".into()
+                        },
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-tun-toggle",
+                                if self.snapshot.tun_enable {
+                                    "关闭 TUN"
+                                } else {
+                                    "启用 TUN"
+                                },
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.toggle_tun(true);
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if self.snapshot.tun_enable {
+                                        p.accent
+                                    } else {
+                                        p.ink_3
+                                    })
+                                    .child(if self.snapshot.stub {
+                                        if self.snapshot.tun_enable {
+                                            "本地模拟已开 · 无真实网卡接管"
+                                        } else {
+                                            "stub：点击仅改本地态（失败时状态条报错）"
+                                        }
+                                    } else if self.snapshot.tun_enable {
+                                        "已 PATCH /configs · tun.enable=true"
+                                    } else {
+                                        "点击 → Mihomo PATCH /configs tun.enable"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "真核心：PATCH {\"tun\":{\"enable\":bool}}；周期性 GET /configs 同步。\
+                             无核心/stub 仅本地模拟，不会创建虚拟网卡。\
+                             Windows 上真实 TUN 通常需要管理员权限与 wintun（或等价）驱动；\
+                             核心侧失败（权限/驱动/配置）会在底栏状态条以错误色显示。",
                         ),
                     ),
             )

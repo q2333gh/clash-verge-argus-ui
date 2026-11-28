@@ -6,7 +6,7 @@
 //! - `GET /proxies/{name}/delay`：单节点延迟测速
 //! - `GET /group/{name}/delay`：策略组批量测速
 //! - `/rules`：规则只读列表（失败则 Host 侧 stub）
-//! - `GET|PATCH /configs`：代理模式 rule/global/direct
+//! - `GET|PATCH /configs`：代理模式 rule/global/direct · TUN `tun.enable`
 //! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
 //! - `/logs`：日志流 — 见 [`crate::logs`]（HTTP 流 ≡ WS schema）
 //!
@@ -184,14 +184,59 @@ impl MihomoClient {
     pub fn patch_mode(&self, mode: ProxyMode) -> Result<(), String> {
         let url = format!("{}/configs", self.base);
         let body = format!(r#"{{"mode":"{}"}}"#, mode.as_api());
+        self.patch_configs_body(&url, &body)
+    }
+
+    /// `GET /configs` → `tun.enable`（缺省 false）。
+    pub fn fetch_tun_enable(&self) -> Result<bool, String> {
+        let cfg = self.fetch_configs()?;
+        Ok(cfg.tun.enable)
+    }
+
+    /// `PATCH /configs` 设置 `{"tun":{"enable":bool}}`。
+    pub fn patch_tun_enable(&self, enable: bool) -> Result<(), String> {
+        let url = format!("{}/configs", self.base);
+        let body = format!(
+            r#"{{"tun":{{"enable":{}}}}}"#,
+            if enable { "true" } else { "false" }
+        );
+        self.patch_configs_body(&url, &body)
+    }
+
+    fn patch_configs_body(&self, url: &str, body: &str) -> Result<(), String> {
         let req = self
-            .apply_auth(self.agent().patch(&url))
+            .apply_auth(self.agent().patch(url))
             .set("Content-Type", "application/json");
-        req.send_string(&body)
-            .map_err(|e| format!("PATCH {url}: {e}"))?
-            .into_string()
-            .map_err(|e| format!("PATCH configs read: {e}"))?;
-        Ok(())
+        match req.send_string(body) {
+            Ok(resp) => {
+                let status = resp.status();
+                let detail = resp.into_string().unwrap_or_default();
+                if (200..300).contains(&status) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "PATCH {url}: HTTP {status}{}",
+                        if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {detail}")
+                        }
+                    ))
+                }
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                Err(format!(
+                    "PATCH {url}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ))
+            }
+            Err(e) => Err(format!("PATCH {url}: {e}")),
+        }
     }
 
     /// `PUT /proxies/{group}` 选节点（body: `{"name":"..."}`）。
@@ -336,6 +381,16 @@ pub struct ConfigsPayload {
     /// mixed 入站口（系统代理优先）。
     #[serde(default, rename = "mixed-port")]
     pub mixed_port: u16,
+    /// TUN 入站（仅取 enable；栈/设备等由核心配置）。
+    #[serde(default)]
+    pub tun: TunPayload,
+}
+
+/// `configs.tun` 子集。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TunPayload {
+    #[serde(default)]
+    pub enable: bool,
 }
 
 /// RFC3986 path segment 百分号编码（策略组名可能含空格/中文）。
@@ -568,6 +623,21 @@ mod tests {
     #[test]
     fn query_encode_url() {
         assert!(query_encode("http://www.gstatic.com/generate_204").contains("%3A"));
+    }
+
+    #[test]
+    fn parse_configs_tun_enable() {
+        let raw = r#"{
+            "mode": "rule",
+            "port": 7890,
+            "mixed-port": 7890,
+            "tun": {"enable": true, "stack": "system"}
+        }"#;
+        let p: ConfigsPayload = serde_json::from_str(raw).unwrap();
+        assert!(p.tun.enable);
+        assert_eq!(p.mode, "rule");
+        let bare: ConfigsPayload = serde_json::from_str(r#"{"mode":"direct"}"#).unwrap();
+        assert!(!bare.tun.enable);
     }
 
     #[test]

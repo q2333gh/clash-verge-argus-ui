@@ -197,6 +197,26 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Toolbar, "sysproxy");
     }
 
+    /// Settings / Home：开关 TUN；失败钉状态条错误色。stub 为本地模拟。
+    pub fn toggle_tun(&mut self, _persist: bool) {
+        let next = !self.host.tun_enabled();
+        match self.host.set_tun_enable(next) {
+            Ok(msg) => {
+                self.snapshot = self.host.snapshot();
+                self.status = msg.into();
+                self.status_error = false;
+            }
+            Err(e) => {
+                self.snapshot = self.host.snapshot();
+                self.status = e.into();
+                self.status_error = true;
+            }
+        }
+        self.regions.invalidate(RegionKind::Page, "tun");
+        self.regions.invalidate(RegionKind::Toolbar, "tun");
+        self.regions.invalidate(RegionKind::Vitals, "tun");
+    }
+
     /// 处理托盘/工具栏动作：更新状态、Win32 显隐、Exit → `cx.quit()`。
     pub fn tray_action(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
         let msg = self.tray.apply_logic(action);
@@ -676,7 +696,7 @@ impl Desktop {
             .min_h_0()
             .p_4()
             .child(match page {
-                Page::Home => self.render_home(p).into_any_element(),
+                Page::Home => self.render_home(p, cx).into_any_element(),
                 Page::Proxies => self.render_proxies(p, cx).into_any_element(),
                 Page::Profiles => self.render_profiles(p, cx).into_any_element(),
                 Page::Connections => self.render_connections(p, cx).into_any_element(),
@@ -686,7 +706,7 @@ impl Desktop {
             })
     }
 
-    fn render_home(&self, p: Palette) -> impl IntoElement {
+    fn render_home(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
         let show_cards = self.snapshot.home_show_cards;
@@ -734,6 +754,16 @@ impl Desktop {
                         p.accent,
                         p,
                     ))
+                    .child(home_stat(
+                        "TUN",
+                        if self.snapshot.tun_enable { "ON" } else { "OFF" },
+                        if self.snapshot.tun_enable {
+                            p.accent
+                        } else {
+                            p.ink_2
+                        },
+                        p,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -745,10 +775,15 @@ impl Desktop {
                                     .text_xs()
                                     .text_color(p.ink_3)
                                     .child(format!(
-                                        "rate={} · {} · mode={}",
+                                        "rate={} · {} · mode={} · tun={}",
                                         self.snapshot.rate_source.as_str(),
                                         self.snapshot.active_source.as_str(),
-                                        self.snapshot.proxy_mode.as_api()
+                                        self.snapshot.proxy_mode.as_api(),
+                                        if self.snapshot.tun_enable {
+                                            "on"
+                                        } else {
+                                            "off"
+                                        }
                                     )),
                             )
                             .child(
@@ -784,6 +819,16 @@ impl Desktop {
                             &Self::format_bytes(self.snapshot.memory_bytes),
                             "stub/后续 /memory",
                             p,
+                        ))
+                        .child(home_card(
+                            "TUN",
+                            if self.snapshot.tun_enable { "ON" } else { "OFF" },
+                            if self.snapshot.stub {
+                                "stub 模拟 · Settings 可切换"
+                            } else {
+                                "PATCH /configs tun.enable"
+                            },
+                            p,
                         )),
                 )
             })
@@ -816,14 +861,52 @@ impl Desktop {
                         ),
                     )
                     .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "tick={} · mode={} · cards={} · spark#{} · tray={} · {}",
+                        "tick={} · mode={} · tun={} · cards={} · spark#{} · tray={} · {}",
                         self.snapshot.tick,
                         self.snapshot.proxy_mode.as_str(),
+                        if self.snapshot.tun_enable { "on" } else { "off" },
                         if show_cards { "on" } else { "off" },
                         self.sparkline.last_seq,
                         self.tray.status_label(),
                         self.snapshot.source_detail
-                    ))),
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("btn-home-tun-toggle")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(p.control)
+                                    .border_1()
+                                    .border_color(p.stroke)
+                                    .text_xs()
+                                    .text_color(p.ink)
+                                    .hover(|el| el.bg(p.accent).text_color(p.on_accent))
+                                    .child(if self.snapshot.tun_enable {
+                                        "关闭 TUN"
+                                    } else {
+                                        "启用 TUN"
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.toggle_tun(true);
+                                            cx.notify();
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div().text_xs().text_color(p.ink_3).child(
+                                    "与 Settings 同源 · stub 仅模拟 · 真核心需管理员/wintun",
+                                ),
+                            ),
+                    ),
             )
     }
 
@@ -1854,6 +1937,19 @@ mod tests {
         let n = d.snapshot.proxies[2].name.clone();
         d.select_proxy_row(&g, &n);
         assert!(d.snapshot.proxies.iter().any(|p| p.name == n && p.selected));
+    }
+
+    #[test]
+    fn tun_toggle_stub_updates_status() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        assert!(!d.snapshot.tun_enable);
+        d.toggle_tun(false);
+        assert!(d.snapshot.tun_enable);
+        assert!(!d.status_error);
+        assert!(d.status.to_string().contains("stub"));
+        d.toggle_tun(false);
+        assert!(!d.snapshot.tun_enable);
     }
 
     #[test]
