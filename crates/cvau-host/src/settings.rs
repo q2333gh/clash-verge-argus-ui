@@ -31,6 +31,9 @@ pub struct AppSettings {
     pub mihomo_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mihomo_secret: Option<String>,
+    /// D4c：Home 是否显示简单卡片区（默认关 = 仅概况数字 + 主工作区）。
+    #[serde(default)]
+    pub home_show_cards: bool,
 }
 
 fn default_theme() -> String {
@@ -52,6 +55,7 @@ impl Default for AppSettings {
             data_source: default_data_source(),
             mihomo_url: default_mihomo_url(),
             mihomo_secret: None,
+            home_show_cards: false,
         }
     }
 }

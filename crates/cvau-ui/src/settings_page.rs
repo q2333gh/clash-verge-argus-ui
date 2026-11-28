@@ -200,7 +200,29 @@ impl Desktop {
                                     .child(token_swatch("!", p.warning, p))
                                     .child(token_swatch("×", p.danger, p)),
                             ),
-                    ),
+                    )
+                    .child(row_label(
+                        "Home 卡片区（D4c）",
+                        if self.snapshot.home_show_cards {
+                            "on · 概况数字 + 卡片 + 主工作区".into()
+                        } else {
+                            "off · 默认概况数字 + 主工作区".into()
+                        },
+                        p,
+                    ))
+                    .child(action_btn(
+                        "btn-toggle-home-cards",
+                        if self.snapshot.home_show_cards {
+                            "关闭 Home 简单卡片区"
+                        } else {
+                            "开启 Home 简单卡片区"
+                        },
+                        p,
+                        cx,
+                        |this, _cx| {
+                            this.toggle_home_cards(true);
+                        },
+                    )),
             )
             // —— Mihomo ——
             .child(
@@ -309,6 +331,18 @@ impl Desktop {
         self.regions
             .invalidate(crate::regions::RegionKind::Toolbar, "theme");
         self.status = format!("theme → {:?} (persisted={persist})", self.theme).into();
+    }
+
+    pub(crate) fn toggle_home_cards(&mut self, persist: bool) {
+        let next = !self.host.home_show_cards();
+        self.host.set_home_show_cards(next);
+        self.snapshot = self.host.snapshot();
+        if persist {
+            let _ = self.host.persist_settings();
+        }
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "home_cards");
+        self.status = format!("home_show_cards → {next} (persisted={persist})").into();
     }
 
     pub(crate) fn open_settings_editor(&mut self) {

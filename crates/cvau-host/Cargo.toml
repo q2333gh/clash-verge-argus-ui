@@ -1,6 +1,6 @@
 [package]
 name = "cvau-host"
-description = "Clash Verge × Argus UI — Rust 宿主：UiSnapshot / Mihomo 客户端（P1 真源 + stub fallback）"
+description = "Clash Verge × Argus UI — Rust 宿主：UiSnapshot / Mihomo（traffic·proxies·connections + stub）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

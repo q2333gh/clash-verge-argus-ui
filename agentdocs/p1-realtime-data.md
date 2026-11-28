@@ -13,7 +13,7 @@
 | Connections 虚拟表 | `VirtualTableState` + id 缓存键；滚动只记 `TableBody` |
 | RegionLedger 按因 | traffic → Vitals；row values → TableBody；structure → Page；scroll ≠ traffic |
 | 侧栏 = 概况带同源 | 均读 `Desktop.snapshot.up_rate/down_rate`；无第二路 Host 订阅 |
-| 代理真源 | **仍 stub**（P1 焦点：流量+连接；代理列表真接后置） |
+| 代理真源 | P1 仍 stub；**P3 已接** `/proxies`（失败 stub）— 见 [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md) |
 
 ## 如何配置 Mihomo 地址
 
@@ -28,7 +28,8 @@
 
 Clash Verge / Mihomo 的 **external-controller**（常见 `127.0.0.1:9090`）需已开启；有 secret 时必须带上。
 
-**速率说明**：P1 不接 `/traffic` WebSocket，用 `/connections` 的 `uploadTotal`/`downloadTotal` 差分估算 B/s。
+**速率说明（历史）**：P1 不接 `/traffic`，用 `/connections` totals 差分估算 B/s。  
+**现状**：P3 已接 `/traffic` HTTP 流（≡ WS schema），totals 差分仅作 fallback — 见 [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md)。
 
 ## Demo
 
