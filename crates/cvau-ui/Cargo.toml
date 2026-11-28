@@ -10,5 +10,6 @@ rust-version.workspace = true
 [dependencies]
 cvau-host.workspace = true
 gpui.workspace = true
+tiny-skia.workspace = true
 raw-window-handle = "0.6"
 tray-icon = "0.27"

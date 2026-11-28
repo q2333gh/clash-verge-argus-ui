@@ -8,6 +8,7 @@
 //! P3d：本地 Profiles 目录列表 · 真 Windows 托盘（UI 层 tray-icon）。
 //! P3e：Proxies 延迟测速 · Profiles 订阅真下载 · 系统代理（未接则 disabled 说明）。
 //! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
+//! P3g：tiny-skia 曲线（UI）· 测速进度/并行 · Profiles 定时刷新订阅。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -82,7 +83,9 @@ impl ProxyMode {
 }
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use mihomo::{map_proxies, map_rules, ConnectionsPayload};
@@ -245,6 +248,36 @@ pub struct ActionNotice {
     pub ok: bool,
     pub message: String,
 }
+
+/// Proxies 测速进度（后台线程更新；UI 轮询）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DelayTestProgress {
+    pub running: bool,
+    pub done: u32,
+    pub total: u32,
+    pub message: String,
+}
+
+impl DelayTestProgress {
+    pub fn label(&self) -> String {
+        if self.running {
+            if self.total > 0 {
+                format!("测速中 {}/{} · {}", self.done, self.total, self.message)
+            } else {
+                format!("测速中 · {}", self.message)
+            }
+        } else if self.message.is_empty() {
+            String::new()
+        } else {
+            self.message.clone()
+        }
+    }
+}
+
+/// 叶节点测速并行上限（避免压垮 Mihomo / 本机）。
+pub const DELAY_TEST_PARALLEL: usize = 6;
+/// 叶节点测速最多条数。
+pub const DELAY_TEST_LEAF_CAP: usize = 48;
 
 impl Default for UiSnapshot {
     fn default() -> Self {
@@ -470,6 +503,12 @@ struct HostInner {
     rules_refresh_countdown: u32,
     /// 代理模式刷新节流。
     mode_refresh_countdown: u32,
+    /// 测速进度（跨线程）。
+    delay_progress: Arc<Mutex<DelayTestProgress>>,
+    /// 测速是否在跑（防重入）。
+    delay_running: Arc<AtomicBool>,
+    /// Profiles 上次自动刷新时刻。
+    last_profile_auto_refresh: Instant,
 }
 
 impl Default for Host {
@@ -581,6 +620,9 @@ impl Host {
                 proxy_refresh_countdown: 0,
                 rules_refresh_countdown: 0,
                 mode_refresh_countdown: 0,
+                delay_progress: Arc::new(Mutex::new(DelayTestProgress::default())),
+                delay_running: Arc::new(AtomicBool::new(false)),
+                last_profile_auto_refresh: now,
             })),
         }
     }
@@ -620,6 +662,7 @@ impl Host {
         g.snapshot.home_show_cards = settings.home_show_cards;
         g.config.system_proxy = settings.system_proxy;
         g.snapshot.system_proxy = settings.system_proxy;
+        g.config.profile_auto_refresh_secs = settings.profile_auto_refresh_secs;
         g.config.layer_url = ConfigLayer::SettingsFile;
         g.config.layer_secret = if settings.mihomo_secret.is_some() {
             ConfigLayer::SettingsFile
@@ -779,14 +822,80 @@ impl Host {
         g.snapshot.last_action = None;
     }
 
-    /// Proxies 延迟测速：优先按策略组 `GET /group/{g}/delay`，失败则逐节点
-    /// `GET /proxies/{name}/delay`。stub 模式本地填伪延迟。
-    ///
-    /// 返回摘要字符串供状态条；结果写入 `snapshot.proxies[*].delay_ms`。
-    pub fn test_proxies_delay(&self) -> Result<String, String> {
-        const TIMEOUT_MS: u32 = 5_000;
-        let test_url = MihomoClient::DEFAULT_DELAY_URL;
+    /// 当前测速进度（UI 轮询）。
+    pub fn delay_test_progress(&self) -> DelayTestProgress {
+        let progress = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(&g.delay_progress)
+        };
+        let guard = progress.lock().unwrap_or_else(|e| e.into_inner());
+        let out = guard.clone();
+        drop(guard);
+        out
+    }
 
+    pub fn delay_test_running(&self) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.delay_running.load(Ordering::SeqCst)
+    }
+
+    /// 启动测速（后台线程；进度见 [`Self::delay_test_progress`]）。
+    /// stub 立即同步完成。已在跑则返回 Err。
+    pub fn start_proxies_delay_test(&self) -> Result<(), String> {
+        let (stub, client, groups, names, progress, running, host) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.delay_running.load(Ordering::SeqCst) {
+                return Err("测速进行中".into());
+            }
+            let mut groups: Vec<String> =
+                g.snapshot.proxies.iter().map(|p| p.group.clone()).collect();
+            groups.sort();
+            groups.dedup();
+            let mut names: Vec<String> =
+                g.snapshot.proxies.iter().map(|p| p.name.clone()).collect();
+            names.sort();
+            names.dedup();
+            (
+                g.snapshot.stub,
+                g.client.clone(),
+                groups,
+                names,
+                Arc::clone(&g.delay_progress),
+                Arc::clone(&g.delay_running),
+                self.clone(),
+            )
+        };
+
+        if stub || client.is_none() {
+            return self.test_proxies_delay_stub().map(|_| ());
+        }
+
+        let client = client.ok_or_else(|| "no mihomo client".to_string())?;
+        let total = (groups.len() + names.len().min(DELAY_TEST_LEAF_CAP)) as u32;
+        running.store(true, Ordering::SeqCst);
+        {
+            let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
+            *p = DelayTestProgress {
+                running: true,
+                done: 0,
+                total,
+                message: format!("并行≤{DELAY_TEST_PARALLEL}"),
+            };
+        }
+
+        thread::Builder::new()
+            .name("cvau-delay".into())
+            .spawn(move || {
+                let result = run_delay_test(client, groups, names, &progress, DELAY_TEST_PARALLEL);
+                apply_delay_results(&host, result);
+                running.store(false, Ordering::SeqCst);
+            })
+            .map_err(|e| format!("spawn delay: {e}"))?;
+        Ok(())
+    }
+
+    /// 同步测速（stub / headless / 测试）。真 Mihomo 时也会阻塞跑完。
+    pub fn test_proxies_delay(&self) -> Result<String, String> {
         let (stub, client, groups, names) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut groups: Vec<String> =
@@ -801,85 +910,77 @@ impl Host {
         };
 
         if stub || client.is_none() {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let mut n = 0u32;
-            for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
-                row.delay_ms = Some(20 + (i as u32 * 17) % 380);
-                n += 1;
-            }
-            let msg = format!("测速完成 (stub) · {n} 行");
-            g.snapshot.last_action = Some(ActionNotice {
-                ok: true,
-                message: msg.clone(),
-            });
-            return Ok(msg);
+            return self.test_proxies_delay_stub();
         }
 
         let client = client.ok_or_else(|| "no mihomo client".to_string())?;
-        let mut delay_map: HashMap<String, u32> = HashMap::new();
-        let mut group_ok = 0u32;
-        let mut group_fail = 0u32;
-
-        for group in &groups {
-            match client.test_group_delay(group, test_url, TIMEOUT_MS) {
-                Ok(map) => {
-                    if map.is_empty() {
-                        group_fail += 1;
-                    } else {
-                        group_ok += 1;
-                        for (k, v) in map {
-                            delay_map.insert(k, v);
-                        }
-                    }
-                }
-                Err(_) => {
-                    group_fail += 1;
-                }
+        let progress = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(&g.delay_progress)
+        };
+        let total = (groups.len() + names.len().min(DELAY_TEST_LEAF_CAP)) as u32;
+        {
+            let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
+            *p = DelayTestProgress {
+                running: true,
+                done: 0,
+                total,
+                message: "sync".into(),
+            };
+        }
+        let result = run_delay_test(client, groups, names, &progress, DELAY_TEST_PARALLEL);
+        apply_delay_results(self, result);
+        let p = self.delay_test_progress();
+        if p.message.contains("写入") && !p.message.contains("0 ·") {
+            Ok(p.message)
+        } else if p.message.is_empty() {
+            Err("测速无结果".into())
+        } else {
+            // 有写入则 Ok
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &g.snapshot.last_action {
+                Some(a) if a.ok => Ok(a.message.clone()),
+                Some(a) => Err(a.message.clone()),
+                None => Err(p.message),
             }
         }
+    }
 
-        // 组测速未覆盖的节点：逐个测
-        let missing: Vec<String> = names
-            .into_iter()
-            .filter(|n| !delay_map.contains_key(n))
-            .collect();
-        let mut leaf_ok = 0u32;
-        let mut leaf_fail = 0u32;
-        // 上限：避免一次卡死过久
-        for name in missing.iter().take(48) {
-            match client.test_proxy_delay(name, test_url, TIMEOUT_MS) {
-                Ok(d) => {
-                    delay_map.insert(name.clone(), d);
-                    leaf_ok += 1;
-                }
-                Err(_) => {
-                    leaf_fail += 1;
-                }
-            }
-        }
-
+    fn test_proxies_delay_stub(&self) -> Result<String, String> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut applied = 0u32;
-        for row in g.snapshot.proxies.iter_mut() {
-            if let Some(d) = delay_map.get(&row.name) {
-                row.delay_ms = Some(*d);
-                applied += 1;
-            }
+        let mut n = 0u32;
+        for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+            row.delay_ms = Some(20 + (i as u32 * 17) % 380);
+            n += 1;
         }
-        g.proxy_refresh_countdown = 0; // 下次 tick 拉 history 对齐
-        let msg = format!(
-            "测速完成 · 写入 {applied} · group ok/fail={group_ok}/{group_fail} · leaf ok/fail={leaf_ok}/{leaf_fail}"
-        );
-        let ok = applied > 0;
+        let msg = format!("测速完成 (stub) · {n} 行");
         g.snapshot.last_action = Some(ActionNotice {
-            ok,
+            ok: true,
             message: msg.clone(),
         });
-        if ok {
-            Ok(msg)
-        } else {
-            Err(msg)
+        if let Ok(mut p) = g.delay_progress.lock() {
+            *p = DelayTestProgress {
+                running: false,
+                done: n,
+                total: n,
+                message: msg.clone(),
+            };
         }
+        Ok(msg)
+    }
+
+    /// Profiles 定时刷新间隔（秒）；0 = 关。
+    pub fn set_profile_auto_refresh_secs(&self, secs: u64) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.profile_auto_refresh_secs = secs;
+    }
+
+    pub fn profile_auto_refresh_secs(&self) -> u64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .profile_auto_refresh_secs
     }
 
     /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。
@@ -906,7 +1007,7 @@ impl Host {
     /// 推进采样。返回按因失效提示（供 RegionLedger）。
     pub fn tick(&self) -> TickOutcome {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        match g.config.source {
+        let out = match g.config.source {
             DataSourceKind::Stub => tick_stub(&mut g),
             DataSourceKind::Auto => {
                 if g.snapshot.active_source == ActiveSource::FallbackStub && g.fail_streak >= 3 {
@@ -919,21 +1020,21 @@ impl Host {
                                 g.snapshot.stub = false;
                                 g.snapshot.source_detail =
                                     format!("mihomo recovered · {}", client.base());
-                                return tick_mihomo(&mut g);
+                                let out = tick_mihomo(&mut g);
+                                maybe_auto_refresh_profiles(&mut g);
+                                return out;
                             }
                         }
                     }
                     tick_stub(&mut g)
                 } else {
-                    let out = tick_mihomo(&mut g);
-                    if g.snapshot.active_source == ActiveSource::FallbackStub {
-                        // 刚失败切 stub 已在 tick_mihomo 填好 detail
-                    }
-                    out
+                    tick_mihomo(&mut g)
                 }
             }
             DataSourceKind::Mihomo => tick_mihomo(&mut g),
-        }
+        };
+        maybe_auto_refresh_profiles(&mut g);
+        out
     }
 }
 
@@ -1043,6 +1144,177 @@ fn push_rate_sample(g: &mut HostInner) {
     g.snapshot
         .rate_history
         .push(g.snapshot.up_rate, g.snapshot.down_rate);
+}
+
+struct DelayTestResult {
+    delay_map: HashMap<String, u32>,
+    group_ok: u32,
+    group_fail: u32,
+    leaf_ok: u32,
+    leaf_fail: u32,
+}
+
+fn set_delay_progress(
+    progress: &Mutex<DelayTestProgress>,
+    mut update: impl FnMut(&mut DelayTestProgress),
+) {
+    if let Ok(mut p) = progress.lock() {
+        update(&mut p);
+    }
+}
+
+fn run_delay_test(
+    client: MihomoClient,
+    groups: Vec<String>,
+    names: Vec<String>,
+    progress: &Mutex<DelayTestProgress>,
+    parallel: usize,
+) -> DelayTestResult {
+    const TIMEOUT_MS: u32 = 5_000;
+    let test_url = MihomoClient::DEFAULT_DELAY_URL;
+    let mut delay_map: HashMap<String, u32> = HashMap::new();
+    let mut group_ok = 0u32;
+    let mut group_fail = 0u32;
+    let mut done = 0u32;
+
+    for group in &groups {
+        set_delay_progress(progress, |p| {
+            p.message = format!("group {group}");
+        });
+        match client.test_group_delay(group, test_url, TIMEOUT_MS) {
+            Ok(map) => {
+                if map.is_empty() {
+                    group_fail += 1;
+                } else {
+                    group_ok += 1;
+                    for (k, v) in map {
+                        delay_map.insert(k, v);
+                    }
+                }
+            }
+            Err(_) => {
+                group_fail += 1;
+            }
+        }
+        done += 1;
+        set_delay_progress(progress, |p| {
+            p.done = done;
+        });
+    }
+
+    let missing: Vec<String> = names
+        .into_iter()
+        .filter(|n| !delay_map.contains_key(n))
+        .take(DELAY_TEST_LEAF_CAP)
+        .collect();
+    let mut leaf_ok = 0u32;
+    let mut leaf_fail = 0u32;
+    let parallel = parallel.max(1);
+
+    for chunk in missing.chunks(parallel) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for name in chunk {
+            let client = client.clone();
+            let name = name.clone();
+            handles.push(thread::spawn(move || {
+                let r = client.test_proxy_delay(&name, test_url, TIMEOUT_MS);
+                (name, r)
+            }));
+        }
+        for h in handles {
+            match h.join() {
+                Ok((name, Ok(d))) => {
+                    delay_map.insert(name, d);
+                    leaf_ok += 1;
+                }
+                Ok((_, Err(_))) => {
+                    leaf_fail += 1;
+                }
+                Err(_) => {
+                    leaf_fail += 1;
+                }
+            }
+            done += 1;
+            set_delay_progress(progress, |p| {
+                p.done = done;
+                p.message = format!("leaf parallel≤{parallel}");
+            });
+        }
+    }
+
+    DelayTestResult {
+        delay_map,
+        group_ok,
+        group_fail,
+        leaf_ok,
+        leaf_fail,
+    }
+}
+
+fn apply_delay_results(host: &Host, result: DelayTestResult) {
+    let (progress, msg, applied) = {
+        let mut g = host.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut applied = 0u32;
+        for row in g.snapshot.proxies.iter_mut() {
+            if let Some(d) = result.delay_map.get(&row.name) {
+                row.delay_ms = Some(*d);
+                applied += 1;
+            }
+        }
+        g.proxy_refresh_countdown = 0;
+        let msg = format!(
+            "测速完成 · 写入 {applied} · group ok/fail={}/{} · leaf ok/fail={}/{} · 并行≤{}",
+            result.group_ok,
+            result.group_fail,
+            result.leaf_ok,
+            result.leaf_fail,
+            DELAY_TEST_PARALLEL
+        );
+        let ok = applied > 0;
+        g.snapshot.last_action = Some(ActionNotice {
+            ok,
+            message: msg.clone(),
+        });
+        (Arc::clone(&g.delay_progress), msg, applied)
+    };
+    {
+        let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
+        let total = p.total.max(p.done).max(applied);
+        *p = DelayTestProgress {
+            running: false,
+            done: total,
+            total,
+            message: msg,
+        };
+    }
+}
+
+fn maybe_auto_refresh_profiles(g: &mut HostInner) {
+    let secs = g.config.profile_auto_refresh_secs;
+    if secs == 0 {
+        return;
+    }
+    if g.last_profile_auto_refresh.elapsed() < Duration::from_secs(secs) {
+        return;
+    }
+    g.last_profile_auto_refresh = Instant::now();
+    let Ok(rows) = list_profiles() else {
+        return;
+    };
+    let mut ok_n = 0u32;
+    let mut fail_n = 0u32;
+    for row in rows.iter().filter(|r| r.has_update_url) {
+        match update_subscription(&row.path) {
+            Ok(_) => ok_n += 1,
+            Err(_) => fail_n += 1,
+        }
+    }
+    if ok_n + fail_n > 0 {
+        g.snapshot.last_action = Some(ActionNotice {
+            ok: fail_n == 0,
+            message: format!("订阅定时刷新 · ok={ok_n} fail={fail_n} · 间隔 {secs}s"),
+        });
+    }
 }
 
 fn tick_stub(g: &mut HostInner) -> TickOutcome {

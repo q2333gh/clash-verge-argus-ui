@@ -293,6 +293,78 @@ impl Desktop {
                             )),
                     ),
             )
+            // —— Profiles 定时刷新 ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("Profiles 订阅", p))
+                    .child(row_label(
+                        "定时刷新",
+                        {
+                            let s = self.host.profile_auto_refresh_secs();
+                            if s == 0 {
+                                "关".into()
+                            } else {
+                                format!("每 {s} 秒")
+                            }
+                        },
+                        p,
+                    ))
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "后台 tick 到期后对有 URL 的本地 profile 执行订阅更新（与手动「更新」同源）",
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-profile-refresh-off",
+                                "关闭",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.set_profile_auto_refresh(0, true);
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-profile-refresh-1h",
+                                "1 小时",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.set_profile_auto_refresh(3600, true);
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-profile-refresh-6h",
+                                "6 小时",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.set_profile_auto_refresh(21600, true);
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-profile-refresh-24h",
+                                "24 小时",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.set_profile_auto_refresh(86400, true);
+                                },
+                            )),
+                    ),
+            )
             // —— 系统代理（WinINET）——
             .child(
                 div()
@@ -393,6 +465,21 @@ impl Desktop {
                             .child(self.snapshot.source_detail.clone()),
                     ),
             )
+    }
+
+    pub(crate) fn set_profile_auto_refresh(&mut self, secs: u64, persist: bool) {
+        self.host.set_profile_auto_refresh_secs(secs);
+        if persist {
+            let _ = self.host.persist_settings();
+        }
+        self.status = if secs == 0 {
+            "Profiles 定时刷新：关".into()
+        } else {
+            format!("Profiles 定时刷新：每 {secs} 秒").into()
+        };
+        self.status_error = false;
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "profile-auto-refresh");
     }
 
     pub(crate) fn cycle_theme(&mut self, persist: bool) {
