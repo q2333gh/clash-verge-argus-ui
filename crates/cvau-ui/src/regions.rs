@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use cvau_host::TickOutcome;
+
 /// 桌面可独立失效的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegionKind {
@@ -9,7 +11,7 @@ pub enum RegionKind {
     Navigation,
     Vitals,
     Page,
-    /// 表体（滚动/行值）；与 Vitals 分离。
+    /// 表体（滚动/行值）；与 Vitals 分离。代理与连接共用（同时仅一页可见）。
     TableBody,
 }
 
@@ -61,16 +63,21 @@ impl RegionLedger {
         &self.last_reasons
     }
 
-    /// 应用 stub tick 的按因失效（流量 → Vitals；代理值 → TableBody；结构 → Page）。
-    pub fn apply_tick(&mut self, traffic: bool, proxy_values: bool, proxy_structure: bool) {
-        if traffic {
+    /// 应用 tick 的按因失效（对齐 Argus RegionLedger）。
+    ///
+    /// - traffic → Vitals（侧栏迷你速率与概况带读同一 `UiSnapshot`，无第二路订阅；
+    ///   账本仍只记 Vitals，避免 traffic 误伤 Navigation）
+    /// - proxy / connections 行值 → TableBody
+    /// - 结构变化 → Page
+    pub fn apply_tick(&mut self, outcome: &TickOutcome) {
+        if outcome.traffic_changed {
             self.invalidate(RegionKind::Vitals, "traffic");
         }
-        if proxy_values {
-            self.invalidate(RegionKind::TableBody, "proxy_values");
+        if outcome.proxy_values_changed || outcome.connections_values_changed {
+            self.invalidate(RegionKind::TableBody, "row_values");
         }
-        if proxy_structure {
-            self.invalidate(RegionKind::Page, "proxy_structure");
+        if outcome.proxy_structure_changed || outcome.connections_structure_changed {
+            self.invalidate(RegionKind::Page, "row_structure");
         }
     }
 
@@ -87,12 +94,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn traffic_tick_skips_navigation() {
+    fn traffic_tick_skips_navigation_and_toolbar() {
         let mut ledger = RegionLedger::new();
-        ledger.apply_tick(true, true, false);
+        ledger.apply_tick(&TickOutcome {
+            traffic_changed: true,
+            proxy_values_changed: true,
+            proxy_structure_changed: false,
+            connections_values_changed: true,
+            connections_structure_changed: false,
+        });
         assert!(ledger.count(RegionKind::Vitals) >= 1);
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert_eq!(ledger.count(RegionKind::Navigation), 0);
         assert_eq!(ledger.count(RegionKind::Toolbar), 0);
+    }
+
+    #[test]
+    fn connection_structure_invalidates_page() {
+        let mut ledger = RegionLedger::new();
+        ledger.apply_tick(&TickOutcome {
+            traffic_changed: false,
+            proxy_values_changed: false,
+            proxy_structure_changed: false,
+            connections_values_changed: true,
+            connections_structure_changed: true,
+        });
+        assert!(ledger.count(RegionKind::TableBody) >= 1);
+        assert!(ledger.count(RegionKind::Page) >= 1);
+        assert_eq!(ledger.count(RegionKind::Vitals), 0);
     }
 }

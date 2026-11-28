@@ -1,4 +1,4 @@
-//! GPUI UI 层：导航、主题 token、区域失效、代理虚拟表取向。
+//! GPUI UI 层：导航、主题 token、区域失效、代理/连接虚拟表。
 //!
 //! 目录约定（对齐 Argus，不抄业务）：
 //! - `nav` — 侧栏页面枚举
@@ -7,6 +7,7 @@
 //! - `tables` — 虚拟表窗口 / 行缓存键
 //!
 //! 真源参考：`q2333gh/Argus` 的 `src-gpui/`（本仓不整仓 vendoring）。
+//! P1：侧栏与概况带读同一 `UiSnapshot` 流量字段；Connections 虚拟表。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -17,7 +18,7 @@ pub mod theme;
 
 use std::time::Duration;
 
-use cvau_host::{Host, TickOutcome, UiSnapshot, STUB_TICK};
+use cvau_host::{DataSourceKind, Host, TickOutcome, UiSnapshot, LIVE_TICK, STUB_TICK};
 use gpui::{
     div, prelude::*, px, App, Application, Bounds, Context, Entity, InteractiveElement,
     IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds,
@@ -25,7 +26,7 @@ use gpui::{
 };
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
-use tables::ProxyTableState;
+use tables::VirtualTableState;
 use theme::{Palette, ThemeMode};
 
 /// UI 根状态（对应 Argus `Desktop`）。
@@ -35,7 +36,8 @@ pub struct Desktop {
     pub snapshot: UiSnapshot,
     pub host: Host,
     pub regions: RegionLedger,
-    pub table: ProxyTableState,
+    pub proxy_table: VirtualTableState,
+    pub connection_table: VirtualTableState,
     /// 最近一次失效摘要（状态栏演示用）。
     pub status: SharedString,
 }
@@ -49,7 +51,8 @@ impl Desktop {
             snapshot,
             host,
             regions: RegionLedger::new(),
-            table: ProxyTableState::default(),
+            proxy_table: VirtualTableState::default(),
+            connection_table: VirtualTableState::default(),
             status: "ready".into(),
         }
     }
@@ -74,22 +77,40 @@ impl Desktop {
     pub fn apply_host_tick(&mut self) -> TickOutcome {
         let outcome = self.host.tick();
         self.snapshot = self.host.snapshot();
-        self.regions.apply_tick(
-            outcome.traffic_changed,
-            outcome.proxy_values_changed,
-            outcome.proxy_structure_changed,
-        );
+        self.regions.apply_tick(&outcome);
         self.status = format!(
-            "tick #{} | ↑{} ↓{} B/s | invalidate vitals={} table={} (nav untouched={})",
+            "tick #{} · {} | ↑{} ↓{} B/s · {} conns | vitals={} table={} nav={}",
             self.snapshot.tick,
+            self.snapshot.active_source.as_str(),
             self.snapshot.up_rate,
             self.snapshot.down_rate,
+            self.snapshot.connections.len(),
             self.regions.count(RegionKind::Vitals),
             self.regions.count(RegionKind::TableBody),
             self.regions.count(RegionKind::Navigation),
         )
         .into();
         outcome
+    }
+
+    pub fn cycle_data_source(&mut self) {
+        let next = match self.snapshot.configured_source {
+            DataSourceKind::Auto => DataSourceKind::Mihomo,
+            DataSourceKind::Mihomo => DataSourceKind::Stub,
+            DataSourceKind::Stub => DataSourceKind::Auto,
+        };
+        self.host.set_source_kind(next);
+        self.snapshot = self.host.snapshot();
+        self.regions
+            .invalidate(RegionKind::Toolbar, "source_switch");
+        self.regions.invalidate(RegionKind::Vitals, "source_switch");
+        self.regions.invalidate(RegionKind::Page, "source_switch");
+        self.status = format!(
+            "data-source → {} · {}",
+            next.as_str(),
+            self.snapshot.source_detail
+        )
+        .into();
     }
 
     fn palette(&self) -> Palette {
@@ -106,6 +127,22 @@ impl Desktop {
             format!("{:.0} KB/s", v / KB)
         } else {
             format!("{bps} B/s")
+        }
+    }
+
+    fn format_bytes(n: u64) -> String {
+        const KB: f64 = 1024.0;
+        const MB: f64 = KB * 1024.0;
+        const GB: f64 = MB * 1024.0;
+        let v = n as f64;
+        if v >= GB {
+            format!("{:.2} GB", v / GB)
+        } else if v >= MB {
+            format!("{:.1} MB", v / MB)
+        } else if v >= KB {
+            format!("{:.0} KB", v / KB)
+        } else {
+            format!("{n} B")
         }
     }
 }
@@ -147,7 +184,7 @@ impl Render for Desktop {
 
 impl Desktop {
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = cx;
+        let src_label = format!("{} · click to cycle", self.snapshot.active_source.as_str());
         div()
             .id("region-toolbar")
             .h(px(44.))
@@ -172,13 +209,26 @@ impl Desktop {
                     )
                     .child(
                         div()
+                            .id("btn-data-source")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
                             .text_xs()
-                            .text_color(p.ink_3)
-                            .child(if self.snapshot.stub {
-                                "M1 stub · no Mihomo yet"
+                            .bg(p.hover)
+                            .text_color(if self.snapshot.stub {
+                                p.warning
                             } else {
-                                "live"
-                            }),
+                                p.upload
+                            })
+                            .child(src_label)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cycle_data_source();
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             )
             .child(
@@ -191,6 +241,9 @@ impl Desktop {
 
     fn render_nav(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.page;
+        // 侧栏迷你速率：与概况带同一 snapshot 字段（消灭重复订阅）。
+        let up = Self::format_rate(self.snapshot.up_rate);
+        let down = Self::format_rate(self.snapshot.down_rate);
         div()
             .id("region-navigation")
             .w(px(168.))
@@ -226,9 +279,43 @@ impl Desktop {
                         }),
                     )
             }))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("nav-traffic-same-source")
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer_strong)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child("traffic (same snap)"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.upload)
+                            .child(format!("↑ {up}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.download)
+                            .child(format!("↓ {down}")),
+                    ),
+            )
     }
 
-    /// D4c：默认概况带（上行/下行速率）。
+    /// D4c：默认概况带（上行/下行速率）——与侧栏读同一 snapshot。
     fn render_vitals(&self, p: Palette) -> impl IntoElement {
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
@@ -251,14 +338,16 @@ impl Desktop {
                     .child(div().text_xs().text_color(p.ink_3).child("Σ bytes"))
                     .child(div().text_sm().text_color(p.ink_2).child(format!(
                         "↑{}  ↓{}",
-                        self.snapshot.traffic_up, self.snapshot.traffic_down
+                        Self::format_bytes(self.snapshot.traffic_up),
+                        Self::format_bytes(self.snapshot.traffic_down)
                     ))),
             )
             .child(div().flex_1().text_xs().text_color(p.ink_3).child(format!(
-                "regions: vitals×{} table×{} nav×{} (traffic ≠ nav)",
+                "regions: vitals×{} table×{} nav×{} · src={}",
                 self.regions.count(RegionKind::Vitals),
                 self.regions.count(RegionKind::TableBody),
                 self.regions.count(RegionKind::Navigation),
+                self.snapshot.active_source.as_str(),
             )))
     }
 
@@ -271,17 +360,12 @@ impl Desktop {
             .child(match page {
                 Page::Home => self.render_home(p).into_any_element(),
                 Page::Proxies => self.render_proxies(p, cx).into_any_element(),
-                Page::Connections => {
-                    placeholder_page("Connections", "占位页 · M1 后接连接虚拟表", p)
+                Page::Connections => self.render_connections(p, cx).into_any_element(),
+                Page::Settings => {
+                    placeholder_page("Settings", "占位页 · 无编辑器（D3b 外置编辑器）", p)
                         .into_any_element()
                 }
-                Page::Settings => placeholder_page(
-                    "Settings",
-                    "占位页 · 无编辑器（D3b 外置编辑器，M1 不做）",
-                    p,
-                )
-                .into_any_element(),
-                other => placeholder_page(other.label(), "未在 M1 侧栏暴露", p).into_any_element(),
+                other => placeholder_page(other.label(), "未在侧栏暴露", p).into_any_element(),
             })
     }
 
@@ -297,22 +381,22 @@ impl Desktop {
                     .child("Home · 混合概况（D4c）"),
             )
             .child(
-                div()
-                    .text_sm()
-                    .text_color(p.ink_2)
-                    .child("默认概况带见上方 Vitals；高级卡片墙可后置恢复。当前为 stub 流量。"),
+                div().text_sm().text_color(p.ink_2).child(
+                    "概况带与侧栏迷你速率读同一 UiSnapshot；工具栏可 cycle auto/mihomo/stub。",
+                ),
             )
             .child(div().text_xs().text_color(p.ink_3).child(format!(
-                "proxies={} · stub={} · tick={}",
+                "proxies={} · connections={} · {} · tick={}",
                 self.snapshot.proxies.len(),
-                self.snapshot.stub,
+                self.snapshot.connections.len(),
+                self.snapshot.source_detail,
                 self.snapshot.tick
             )))
     }
 
     fn render_proxies(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.snapshot.proxies.len();
-        let window = self.table.window(total);
+        let window = self.proxy_table.window(total);
         let rows: Vec<_> = self
             .snapshot
             .proxies
@@ -346,7 +430,7 @@ impl Desktop {
             .child(proxy_header(p))
             .child(
                 div()
-                    .id("region-table-body")
+                    .id("region-table-body-proxies")
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -355,13 +439,12 @@ impl Desktop {
                     .rounded_md()
                     .bg(p.layer)
                     .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
-                        let pixel_delta = event.delta.pixel_delta(px(this.table.row_height));
+                        let pixel_delta = event.delta.pixel_delta(px(this.proxy_table.row_height));
                         let dy: f32 = -f32::from(pixel_delta.y);
-                        this.table.scroll_by(dy, this.snapshot.proxies.len());
+                        this.proxy_table.scroll_by(dy, this.snapshot.proxies.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
-                        // 滚动只记表体，不碰 vitals/nav
                         this.status = format!(
-                            "scroll table · nav={} vitals={} (unchanged by scroll intent)",
+                            "scroll proxies · nav={} vitals={}",
                             this.regions.count(RegionKind::Navigation),
                             this.regions.count(RegionKind::Vitals),
                         )
@@ -371,6 +454,74 @@ impl Desktop {
                     .children(rows.into_iter().enumerate().map(|(i, row)| {
                         let abs = window.first + i;
                         proxy_row(abs, &row, p)
+                    })),
+            )
+    }
+
+    fn render_connections(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.snapshot.connections.len();
+        let window = self.connection_table.window(total);
+        let rows: Vec<_> = self
+            .snapshot
+            .connections
+            .get(window.first..window.end())
+            .unwrap_or(&[])
+            .to_vec();
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Connections"),
+                    )
+                    .child(div().text_xs().text_color(p.ink_3).child(format!(
+                        "virtual {}–{} / {} · {}",
+                        window.first.saturating_add(1).min(total.max(1)),
+                        window.end(),
+                        total,
+                        self.snapshot.active_source.as_str()
+                    ))),
+            )
+            .child(connection_header(p))
+            .child(
+                div()
+                    .id("region-table-body-connections")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .rounded_md()
+                    .bg(p.layer)
+                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+                        let pixel_delta = event
+                            .delta
+                            .pixel_delta(px(this.connection_table.row_height));
+                        let dy: f32 = -f32::from(pixel_delta.y);
+                        this.connection_table
+                            .scroll_by(dy, this.snapshot.connections.len());
+                        this.regions.invalidate(RegionKind::TableBody, "scroll");
+                        this.status = format!(
+                            "scroll connections · table={} vitals={} (scroll ≠ traffic)",
+                            this.regions.count(RegionKind::TableBody),
+                            this.regions.count(RegionKind::Vitals),
+                        )
+                        .into();
+                        cx.notify();
+                    }))
+                    .children(rows.into_iter().enumerate().map(|(i, row)| {
+                        let abs = window.first + i;
+                        connection_row(abs, &row, p)
                     })),
             )
     }
@@ -460,6 +611,76 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> impl IntoEl
         .child(div().w(px(72.)).text_color(delay_color).child(delay))
 }
 
+fn connection_header(p: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_xs()
+        .text_color(p.ink_3)
+        .border_1()
+        .border_color(p.stroke)
+        .rounded_md()
+        .bg(p.layer_strong)
+        .child(div().w(px(40.)).child("#"))
+        .child(div().flex_1().child("Host"))
+        .child(div().w(px(56.)).child("Net"))
+        .child(div().w(px(96.)).child("Process"))
+        .child(div().w(px(88.)).child("Chain"))
+        .child(div().w(px(72.)).child("↓"))
+        .child(div().w(px(72.)).child("↑"))
+}
+
+fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("conn-{}", row.id)))
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_sm()
+        .border_b_1()
+        .border_color(p.stroke)
+        .child(
+            div()
+                .w(px(40.))
+                .text_color(p.ink_3)
+                .child(format!("{index}")),
+        )
+        .child(div().flex_1().child(row.host.clone()))
+        .child(
+            div()
+                .w(px(56.))
+                .text_color(p.ink_2)
+                .child(row.network.clone()),
+        )
+        .child(
+            div()
+                .w(px(96.))
+                .text_color(p.ink_2)
+                .child(row.process.clone()),
+        )
+        .child(
+            div()
+                .w(px(88.))
+                .text_color(p.accent)
+                .child(row.chain.clone()),
+        )
+        .child(
+            div()
+                .w(px(72.))
+                .text_color(p.download)
+                .child(Desktop::format_bytes(row.download)),
+        )
+        .child(
+            div()
+                .w(px(72.))
+                .text_color(p.upload)
+                .child(Desktop::format_bytes(row.upload)),
+        )
+}
+
 fn placeholder_page(title: &str, blurb: &str, p: Palette) -> impl IntoElement {
     div()
         .flex()
@@ -474,7 +695,7 @@ fn placeholder_page(title: &str, blurb: &str, p: Palette) -> impl IntoElement {
         .child(div().text_sm().text_color(p.ink_2).child(blurb.to_string()))
 }
 
-/// 启动 GPUI 窗口（M1 主路径）。
+/// 启动 GPUI 窗口。
 pub fn run_gpui_app(host: Host) {
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
@@ -500,7 +721,7 @@ pub fn run_gpui_app(host: Host) {
 
 fn spawn_traffic_ticker(desktop: Entity<Desktop>, cx: &mut App) {
     cx.spawn(async move |cx| loop {
-        Timer::after(STUB_TICK).await;
+        Timer::after(LIVE_TICK.max(STUB_TICK)).await;
         let ok = desktop
             .update(cx, |desktop, cx| {
                 desktop.apply_host_tick();
@@ -521,26 +742,30 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         std::thread::sleep(Duration::from_millis(5));
         desktop.apply_host_tick();
     }
+    desktop.navigate(Page::Connections);
     for &page in Page::M1_PAGES {
         desktop.navigate(page);
     }
     format!(
-        "headless ok page={} vitals={} nav={} table={} up_rate={}",
+        "headless ok page={} src={} vitals={} nav={} table={} up_rate={} conns={}",
         desktop.page.label(),
+        desktop.snapshot.active_source.as_str(),
         desktop.regions.count(RegionKind::Vitals),
         desktop.regions.count(RegionKind::Navigation),
         desktop.regions.count(RegionKind::TableBody),
         desktop.snapshot.up_rate,
+        desktop.snapshot.connections.len(),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cvau_host::HostConfig;
 
     #[test]
     fn headless_smoke_separates_nav_from_traffic() {
-        let host = Host::new();
+        let host = Host::with_config(HostConfig::stub_only());
         let mut d = Desktop::new(host);
         d.apply_host_tick();
         let nav_before = d.regions.count(RegionKind::Navigation);
@@ -549,5 +774,27 @@ mod tests {
         assert!(d.regions.count(RegionKind::Vitals) >= 2);
         d.navigate(Page::Settings);
         assert!(d.regions.count(RegionKind::Navigation) > nav_before);
+    }
+
+    #[test]
+    fn connections_page_scroll_invalidates_table_only() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.navigate(Page::Connections);
+        let vitals = d.regions.count(RegionKind::Vitals);
+        d.connection_table
+            .scroll_by(40.0, d.snapshot.connections.len());
+        d.regions.invalidate(RegionKind::TableBody, "scroll");
+        assert!(d.regions.count(RegionKind::TableBody) >= 1);
+        assert_eq!(d.regions.count(RegionKind::Vitals), vitals);
+    }
+
+    #[test]
+    fn cycle_data_source_updates_snapshot() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        assert_eq!(d.snapshot.configured_source, DataSourceKind::Stub);
+        d.cycle_data_source();
+        assert_eq!(d.snapshot.configured_source, DataSourceKind::Auto);
     }
 }

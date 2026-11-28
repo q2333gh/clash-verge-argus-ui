@@ -6,7 +6,8 @@
 
 | 文档 | 内容 |
 |------|------|
-| **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→PR）、crate 约定、决策表 |
+| **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
+| **[p1-realtime-data.md](p1-realtime-data.md)** | P1：Mihomo 真源 / fallback / Connections 虚拟表 / 配置 |
 | **[m1-gpui-shell.md](m1-gpui-shell.md)** | M1 完成范围、Demo 跑法、GPUI 依赖说明 |
 | [M1 stub 截图](../docs/screenshots/m1-stub.png) | 侧栏 + 概况带 + 代理表 |
 

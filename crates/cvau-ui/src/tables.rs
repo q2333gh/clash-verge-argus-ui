@@ -1,6 +1,6 @@
-//! 虚拟表取向：行窗口 + 行缓存键；M1 代理列表演示（不全抄 Argus TableBody）。
+//! 虚拟表取向：行窗口 + 行缓存键（代理 / 连接共用窗口逻辑）。
 
-use cvau_host::ProxyRow;
+use cvau_host::{ConnectionRow, ProxyRow};
 
 /// 表体可见窗口（像素行高驱动）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,14 +29,14 @@ impl RowWindow {
     }
 }
 
-/// 行缓存键：traffic tick 改 delay 时键稳定（name），避免整表身份重建。
+/// 代理行缓存键：traffic tick 改 delay 时键稳定（name），避免整表身份重建。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RowCacheKey {
+pub struct ProxyCacheKey {
     pub name: String,
     pub group: String,
 }
 
-impl RowCacheKey {
+impl ProxyCacheKey {
     pub fn from_row(row: &ProxyRow) -> Self {
         Self {
             name: row.name.clone(),
@@ -45,15 +45,27 @@ impl RowCacheKey {
     }
 }
 
-/// 代理虚拟表状态。
+/// 连接行缓存键：以 Mihomo connection id 为稳定身份。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConnectionCacheKey {
+    pub id: String,
+}
+
+impl ConnectionCacheKey {
+    pub fn from_row(row: &ConnectionRow) -> Self {
+        Self { id: row.id.clone() }
+    }
+}
+
+/// 通用虚拟表滚动状态。
 #[derive(Debug, Clone)]
-pub struct ProxyTableState {
+pub struct VirtualTableState {
     pub scroll_y: f32,
     pub row_height: f32,
     pub viewport_height: f32,
 }
 
-impl Default for ProxyTableState {
+impl Default for VirtualTableState {
     fn default() -> Self {
         Self {
             scroll_y: 0.0,
@@ -63,25 +75,37 @@ impl Default for ProxyTableState {
     }
 }
 
-impl ProxyTableState {
+impl VirtualTableState {
     pub fn window(&self, total: usize) -> RowWindow {
         RowWindow::compute(self.scroll_y, self.viewport_height, self.row_height, total)
-    }
-
-    pub fn visible_keys(&self, rows: &[ProxyRow]) -> Vec<RowCacheKey> {
-        let w = self.window(rows.len());
-        rows.get(w.first..w.end())
-            .unwrap_or(&[])
-            .iter()
-            .map(RowCacheKey::from_row)
-            .collect()
     }
 
     pub fn scroll_by(&mut self, dy: f32, total: usize) {
         let max_y = (total as f32 * self.row_height - self.viewport_height).max(0.0);
         self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
     }
+
+    pub fn visible_proxy_keys(&self, rows: &[ProxyRow]) -> Vec<ProxyCacheKey> {
+        let w = self.window(rows.len());
+        rows.get(w.first..w.end())
+            .unwrap_or(&[])
+            .iter()
+            .map(ProxyCacheKey::from_row)
+            .collect()
+    }
+
+    pub fn visible_connection_keys(&self, rows: &[ConnectionRow]) -> Vec<ConnectionCacheKey> {
+        let w = self.window(rows.len());
+        rows.get(w.first..w.end())
+            .unwrap_or(&[])
+            .iter()
+            .map(ConnectionCacheKey::from_row)
+            .collect()
+    }
 }
+
+/// 兼容旧名。
+pub type ProxyTableState = VirtualTableState;
 
 #[cfg(test)]
 mod tests {
@@ -90,7 +114,7 @@ mod tests {
 
     #[test]
     fn window_overscan_stays_in_bounds() {
-        let st = ProxyTableState::default();
+        let st = VirtualTableState::default();
         let w = st.window(100);
         assert_eq!(w.first, 0);
         assert!(w.count <= 100);
@@ -98,17 +122,31 @@ mod tests {
     }
 
     #[test]
-    fn cache_keys_stable_across_delay_jitter() {
+    fn proxy_cache_keys_stable_across_delay_jitter() {
         let snap = UiSnapshot::placeholder();
-        let st = ProxyTableState::default();
-        let a = st.visible_keys(&snap.proxies);
+        let st = VirtualTableState::default();
+        let a = st.visible_proxy_keys(&snap.proxies);
         let mut snap2 = snap.clone();
         for p in &mut snap2.proxies {
             if let Some(d) = p.delay_ms.as_mut() {
                 *d += 1;
             }
         }
-        let b = st.visible_keys(&snap2.proxies);
+        let b = st.visible_proxy_keys(&snap2.proxies);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn connection_cache_keys_use_id() {
+        let snap = UiSnapshot::placeholder();
+        let st = VirtualTableState::default();
+        let a = st.visible_connection_keys(&snap.connections);
+        let mut snap2 = snap.clone();
+        for c in &mut snap2.connections {
+            c.download = c.download.saturating_add(10);
+        }
+        let b = st.visible_connection_keys(&snap2.connections);
+        assert_eq!(a, b);
+        assert!(!a.is_empty());
     }
 }
