@@ -10,7 +10,7 @@
 | Settings TUN 开关 | ✅ | `btn-tun-toggle` → `Host::set_tun_enable` |
 | Home TUN | ✅ | 概况带 TUN 统计；主工作区快捷按钮；可选卡片 |
 | Mihomo API | ✅ | `PATCH /configs` `{"tun":{"enable":bool}}`；`GET /configs` 同步 |
-| stub 模拟 | ✅ | 无核心仅改 `UiSnapshot.tun_enable` + 文案（管理员/wintun） |
+| stub 模拟 | ✅ | 无核心仅改 `UiSnapshot.tun_enable` + 温和「演示模式」文案（管理员/wintun 见 Settings） |
 | 失败状态条 | ✅ | `last_action.ok=false` → 底栏错误色 |
 | 周期同步 | ✅ | 与 mode 同节流：`fetch_configs` 写回 mode + tun |
 

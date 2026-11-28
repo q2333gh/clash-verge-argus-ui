@@ -34,6 +34,9 @@ pub struct AppSettings {
     /// D4c：Home 是否显示简单卡片区（默认关 = 仅概况数字 + 主工作区）。
     #[serde(default)]
     pub home_show_cards: bool,
+    /// 开发用 Debug overlay（regions 计数、stub 指示、技术文案）；默认关。
+    #[serde(default)]
+    pub debug_overlay: bool,
     /// 是否启用 Windows 系统代理（WinINET）；失败时 UI 状态条报错，不静默。
     #[serde(default)]
     pub system_proxy: bool,
@@ -62,6 +65,7 @@ impl Default for AppSettings {
             mihomo_url: default_mihomo_url(),
             mihomo_secret: None,
             home_show_cards: false,
+            debug_overlay: false,
             system_proxy: false,
             profile_auto_refresh_secs: 0,
         }
@@ -255,6 +259,11 @@ mod tests {
     #[test]
     fn default_theme_is_light() {
         assert_eq!(AppSettings::default().theme, "light");
+    }
+
+    #[test]
+    fn default_debug_overlay_off() {
+        assert!(!AppSettings::default().debug_overlay);
     }
 
     #[test]

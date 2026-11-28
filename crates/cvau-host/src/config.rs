@@ -91,6 +91,8 @@ pub struct HostConfig {
     pub theme: String,
     /// D4c：Home 简单卡片区开关。
     pub home_show_cards: bool,
+    /// 开发用 Debug overlay（默认关）。
+    pub debug_overlay: bool,
     /// Windows 系统代理偏好（Settings 开关；OS 侧由 sysproxy 模块施加）。
     pub system_proxy: bool,
     /// Profiles 定时刷新订阅间隔（秒）；0 = 关。
@@ -116,6 +118,7 @@ impl HostConfig {
             mihomo_secret: None,
             theme: "light".into(),
             home_show_cards: false,
+            debug_overlay: false,
             system_proxy: false,
             profile_auto_refresh_secs: 0,
             layer_source: ConfigLayer::Default,
@@ -168,6 +171,7 @@ impl HostConfig {
             cfg.mihomo_secret = file.mihomo_secret.clone();
             cfg.theme = file.theme.clone();
             cfg.home_show_cards = file.home_show_cards;
+            cfg.debug_overlay = file.debug_overlay;
             cfg.system_proxy = file.system_proxy;
             cfg.profile_auto_refresh_secs = file.profile_auto_refresh_secs;
             layer_source = ConfigLayer::SettingsFile;
@@ -299,6 +303,7 @@ impl HostConfig {
             mihomo_url: self.mihomo_url.clone(),
             mihomo_secret: self.mihomo_secret.clone(),
             home_show_cards: self.home_show_cards,
+            debug_overlay: self.debug_overlay,
             system_proxy: self.system_proxy,
             profile_auto_refresh_secs: self.profile_auto_refresh_secs,
         }
@@ -344,6 +349,7 @@ mod tests {
             mihomo_url: "http://127.0.0.1:1".into(),
             mihomo_secret: Some("from-file".into()),
             home_show_cards: true,
+            debug_overlay: false,
             system_proxy: false,
             profile_auto_refresh_secs: 0,
         };
