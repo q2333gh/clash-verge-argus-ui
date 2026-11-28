@@ -92,7 +92,11 @@ impl Desktop {
                 div()
                     .text_xs()
                     .text_color(p.ink_3)
-                    .child("P2 壳 · D5 Argus tokens · D3b 外置编辑器（无内嵌 YAML/JSON 编辑）"),
+                    .child(if self.snapshot.debug_overlay {
+                        "P2 壳 · D5 Argus tokens · D3b 外置编辑器（无内嵌 YAML/JSON 编辑）"
+                    } else {
+                        "偏好会写入本机 settings.json；URL/密钥请用外置编辑器修改。"
+                    }),
             )
             // —— 通用 ——
             .child(
@@ -233,6 +237,33 @@ impl Desktop {
                         cx,
                         |this, _cx| {
                             this.toggle_home_cards(true);
+                        },
+                    ))
+                    .child(row_label(
+                        "Debug overlay",
+                        if self.snapshot.debug_overlay {
+                            "on · regions / stub 指示 / 技术文案".into()
+                        } else {
+                            "off · 默认隐藏开发调试信息".into()
+                        },
+                        p,
+                    ))
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "开启后显示概况带 regions 计数、stub 字样与 API 细节；普通使用请保持关闭。",
+                        ),
+                    )
+                    .child(action_btn(
+                        "btn-toggle-debug-overlay",
+                        if self.snapshot.debug_overlay {
+                            "关闭 Debug overlay"
+                        } else {
+                            "开启 Debug overlay"
+                        },
+                        p,
+                        cx,
+                        |this, _cx| {
+                            this.toggle_debug_overlay(true);
                         },
                     )),
             )
@@ -422,9 +453,9 @@ impl Desktop {
                     )
                     .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "最小 WinINET helper：写注册表 ProxyEnable/ProxyServer/ProxyOverride，\
-                             再 InternetSetOption 刷新。端口取自 Mihomo mixed-port/port（stub 默认 7890）。\
-                             不含 PAC / RAS。代理模式仍用工具栏 Global/Rule/Direct；TUN 见下方。",
+                            "写入当前用户 Internet 设置（ProxyEnable / ProxyServer），并通知系统刷新。\
+                             端口取自 Mihomo mixed-port（无核心时默认 7890）。不含 PAC。\
+                             代理模式仍用顶栏 Global / Rule / Direct；TUN 见下方。",
                         ),
                     ),
             )
@@ -443,13 +474,15 @@ impl Desktop {
                     .child(row_label(
                         "状态",
                         if self.snapshot.tun_enable {
-                            if self.snapshot.stub {
-                                "ON · stub 模拟".into()
+                            if self.snapshot.stub && self.snapshot.debug_overlay {
+                                "ON · 演示模式".into()
+                            } else if self.snapshot.stub {
+                                "ON · 演示".into()
                             } else {
-                                "ON · configs.tun.enable".into()
+                                "ON".into()
                             }
-                        } else if self.snapshot.stub {
-                            "OFF · stub 模拟".into()
+                        } else if self.snapshot.stub && self.snapshot.debug_overlay {
+                            "OFF · 演示模式".into()
                         } else {
                             "OFF".into()
                         },
@@ -484,25 +517,31 @@ impl Desktop {
                                     })
                                     .child(if self.snapshot.stub {
                                         if self.snapshot.tun_enable {
-                                            "本地模拟已开 · 无真实网卡接管"
+                                            "演示已开 · 未改系统网卡"
                                         } else {
-                                            "stub：点击仅改本地态（失败时状态条报错）"
+                                            "演示模式 · 点击只改本地状态"
                                         }
                                     } else if self.snapshot.tun_enable {
-                                        "已 PATCH /configs · tun.enable=true"
+                                        "已通知核心开启 TUN"
                                     } else {
-                                        "点击 → Mihomo PATCH /configs tun.enable"
+                                        "点击后由 Mihomo 开关 TUN"
                                     }),
                             ),
                     )
                     .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "真核心：PATCH {\"tun\":{\"enable\":bool}}；周期性 GET /configs 同步。\
-                             无核心/stub 仅本地模拟，不会创建虚拟网卡。\
-                             Windows 上真实 TUN 通常需要管理员权限与 wintun（或等价）驱动；\
-                             核心侧失败（权限/驱动/配置）会在底栏状态条以错误色显示。",
+                            "说明：TUN 会让核心接管本机流量。Windows 上通常需要以管理员运行，\
+                             并已安装 wintun（或核心自带的等价驱动）。未接核心时仅为界面演示，不会创建虚拟网卡。\
+                             若核心因权限、驱动或配置未能开启，底栏会用提示色说明原因——属于正常反馈，不是故障恐吓。",
                         ),
-                    ),
+                    )
+                    .when(self.snapshot.debug_overlay, |el| {
+                        el.child(
+                            div().text_xs().text_color(p.ink_3).child(
+                                "Debug：PATCH {\"tun\":{\"enable\":bool}} · 周期性 GET /configs 同步。",
+                            ),
+                        )
+                    }),
             )
             // —— 关于 ——
             .child(
@@ -589,6 +628,29 @@ impl Desktop {
         self.regions
             .invalidate(crate::regions::RegionKind::Page, "home_cards");
         self.status = format!("home_show_cards → {next} (persisted={persist})").into();
+    }
+
+    pub(crate) fn toggle_debug_overlay(&mut self, persist: bool) {
+        let next = !self.host.debug_overlay();
+        self.host.set_debug_overlay(next);
+        self.snapshot = self.host.snapshot();
+        if persist {
+            let _ = self.host.persist_settings();
+        }
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "debug_overlay");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Vitals, "debug_overlay");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Navigation, "debug_overlay");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Toolbar, "debug_overlay");
+        self.status = if next {
+            "Debug overlay：开".into()
+        } else {
+            "Debug overlay：关".into()
+        };
+        self.status_error = false;
     }
 
     pub(crate) fn open_settings_editor(&mut self) {

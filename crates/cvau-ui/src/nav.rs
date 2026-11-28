@@ -45,4 +45,17 @@ impl Page {
             Page::Settings => "Settings",
         }
     }
+
+    /// 侧栏短标（Argus 式视觉锚点；无图标资源时用字形）。
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Page::Home => "⌂",
+            Page::Proxies => "◇",
+            Page::Profiles => "▤",
+            Page::Connections => "⇄",
+            Page::Rules => "≡",
+            Page::Logs => "☰",
+            Page::Settings => "⚙",
+        }
+    }
 }

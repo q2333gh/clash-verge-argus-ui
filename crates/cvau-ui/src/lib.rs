@@ -404,6 +404,7 @@ impl Render for Desktop {
 
 impl Desktop {
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let debug = self.snapshot.debug_overlay;
         let src_label = format!("{} · click to cycle", self.snapshot.active_source.as_str());
         let current_mode = self.snapshot.proxy_mode;
         div()
@@ -428,29 +429,31 @@ impl Desktop {
                             .text_color(p.accent)
                             .child("Clash Verge × Argus"),
                     )
-                    .child(
-                        div()
-                            .id("btn-data-source")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(p.hover)
-                            .text_color(if self.snapshot.stub {
-                                p.warning
-                            } else {
-                                p.upload
-                            })
-                            .child(src_label)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.cycle_data_source();
-                                    cx.notify();
-                                }),
-                            ),
-                    )
+                    .when(debug, |el| {
+                        el.child(
+                            div()
+                                .id("btn-data-source")
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_xs()
+                                .bg(p.hover)
+                                .text_color(if self.snapshot.stub {
+                                    p.warning
+                                } else {
+                                    p.upload
+                                })
+                                .child(src_label)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.cycle_data_source();
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .id("mode-switcher")
@@ -551,7 +554,11 @@ impl Desktop {
                             .text_xs()
                             .text_color(p.ink_2)
                             .hover(|el| el.bg(p.hover).text_color(p.ink))
-                            .child(format!("theme={:?} · click · D5", self.theme))
+                            .child(if debug {
+                                format!("theme={:?} · click · D5", self.theme)
+                            } else {
+                                format!("{:?}", self.theme)
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -565,12 +572,13 @@ impl Desktop {
 
     fn render_nav(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.page;
+        let debug = self.snapshot.debug_overlay;
         // 侧栏迷你速率：与概况带同一 snapshot 字段（消灭重复订阅）。
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
         div()
             .id("region-navigation")
-            .w(px(168.))
+            .w(px(176.))
             .h_full()
             .py_2()
             .px_2()
@@ -583,7 +591,8 @@ impl Desktop {
             .children(Page::SIDEBAR.iter().map(|&page| {
                 let active = page == current;
                 let label = page.label();
-                // Argus 侧栏：选中 = accent 指示条 + selected(15%)，非整块实心填充。
+                let glyph = page.glyph();
+                // Argus 侧栏：选中 = accent 指示条 + selected(15%) + 字形锚点。
                 div()
                     .id(SharedString::from(format!("nav-{label}")))
                     .flex()
@@ -607,6 +616,13 @@ impl Desktop {
                     } else {
                         rgba_transparent()
                     }))
+                    .child(
+                        div()
+                            .w(px(18.))
+                            .text_sm()
+                            .text_color(if active { p.accent } else { p.ink_3 })
+                            .child(glyph),
+                    )
                     .child(label)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -629,12 +645,11 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.ink_3)
-                            .child("traffic (same snap)"),
-                    )
+                    .child(div().text_xs().text_color(p.ink_3).child(if debug {
+                        "traffic (same snap)"
+                    } else {
+                        "Traffic"
+                    }))
                     .child(
                         div()
                             .text_xs()
@@ -656,6 +671,7 @@ impl Desktop {
     fn render_vitals(&self, p: Palette) -> impl IntoElement {
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
+        let debug = self.snapshot.debug_overlay;
         div()
             .id("region-vitals")
             .h(px(72.))
@@ -679,14 +695,16 @@ impl Desktop {
                         Self::format_bytes(self.snapshot.traffic_down)
                     ))),
             )
-            .child(div().flex_1().text_xs().text_color(p.ink_3).child(format!(
-                "regions: vitals×{} table×{} nav×{} · src={} · rate={}",
-                self.regions.count(RegionKind::Vitals),
-                self.regions.count(RegionKind::TableBody),
-                self.regions.count(RegionKind::Navigation),
-                self.snapshot.active_source.as_str(),
-                self.snapshot.rate_source.as_str(),
-            )))
+            .when(debug, |el| {
+                el.child(div().flex_1().text_xs().text_color(p.ink_3).child(format!(
+                    "regions: vitals×{} table×{} nav×{} · src={} · rate={}",
+                    self.regions.count(RegionKind::Vitals),
+                    self.regions.count(RegionKind::TableBody),
+                    self.regions.count(RegionKind::Navigation),
+                    self.snapshot.active_source.as_str(),
+                    self.snapshot.rate_source.as_str(),
+                )))
+            })
     }
 
     fn render_page(&self, p: Palette, page: Page, cx: &mut Context<Self>) -> impl IntoElement {
@@ -710,6 +728,7 @@ impl Desktop {
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
         let show_cards = self.snapshot.home_show_cards;
+        let debug = self.snapshot.debug_overlay;
 
         div()
             .flex()
@@ -720,7 +739,11 @@ impl Desktop {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .child("Home · 混合概况（D4c）"),
+                    .child(if debug {
+                        "Home · 混合概况（D4c）"
+                    } else {
+                        "Home"
+                    }),
             )
             // Argus 式概况数字带（与顶栏 vitals 同源字段，放大主工作区入口）
             .child(
@@ -756,7 +779,11 @@ impl Desktop {
                     ))
                     .child(home_stat(
                         "TUN",
-                        if self.snapshot.tun_enable { "ON" } else { "OFF" },
+                        if self.snapshot.tun_enable {
+                            "ON"
+                        } else {
+                            "OFF"
+                        },
                         if self.snapshot.tun_enable {
                             p.accent
                         } else {
@@ -770,29 +797,24 @@ impl Desktop {
                             .flex_col()
                             .justify_center()
                             .flex_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.ink_3)
-                                    .child(format!(
-                                        "rate={} · {} · mode={} · tun={}",
-                                        self.snapshot.rate_source.as_str(),
-                                        self.snapshot.active_source.as_str(),
-                                        self.snapshot.proxy_mode.as_api(),
-                                        if self.snapshot.tun_enable {
-                                            "on"
-                                        } else {
-                                            "off"
-                                        }
-                                    )),
-                            )
-                            .child(
-                                div().text_xs().text_color(p.ink_3).child(format!(
-                                    "Σ ↑{} ↓{}",
-                                    Self::format_bytes(self.snapshot.traffic_up),
-                                    Self::format_bytes(self.snapshot.traffic_down)
-                                )),
-                            ),
+                            .when(debug, |el| {
+                                el.child(div().text_xs().text_color(p.ink_3).child(format!(
+                                    "rate={} · {} · mode={} · tun={}",
+                                    self.snapshot.rate_source.as_str(),
+                                    self.snapshot.active_source.as_str(),
+                                    self.snapshot.proxy_mode.as_api(),
+                                    if self.snapshot.tun_enable {
+                                        "on"
+                                    } else {
+                                        "off"
+                                    }
+                                )))
+                            })
+                            .child(div().text_xs().text_color(p.ink_3).child(format!(
+                                "Σ ↑{} ↓{}",
+                                Self::format_bytes(self.snapshot.traffic_up),
+                                Self::format_bytes(self.snapshot.traffic_down)
+                            ))),
                     ),
             )
             // 可选简单卡片区（Settings 开关）
@@ -817,16 +839,28 @@ impl Desktop {
                         .child(home_card(
                             "Memory",
                             &Self::format_bytes(self.snapshot.memory_bytes),
-                            "stub/后续 /memory",
+                            if debug {
+                                "stub/后续 /memory"
+                            } else {
+                                "进程内存"
+                            },
                             p,
                         ))
                         .child(home_card(
                             "TUN",
-                            if self.snapshot.tun_enable { "ON" } else { "OFF" },
-                            if self.snapshot.stub {
-                                "stub 模拟 · Settings 可切换"
+                            if self.snapshot.tun_enable {
+                                "ON"
                             } else {
-                                "PATCH /configs tun.enable"
+                                "OFF"
+                            },
+                            if debug {
+                                if self.snapshot.stub {
+                                    "stub 模拟 · Settings 可切换"
+                                } else {
+                                    "PATCH /configs tun.enable"
+                                }
+                            } else {
+                                "Settings 可切换"
                             },
                             p,
                         )),
@@ -853,23 +887,30 @@ impl Desktop {
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.accent)
-                            .child("主工作区"),
+                            .child("快捷操作"),
                     )
                     .child(
-                        div().text_sm().text_color(p.ink_2).child(
-                            "概况数字 + 迷你曲线 + 本区为默认 D4c；曲线仅采样时钟重建。模式切换在顶栏 Global/Rule/Direct。",
-                        ),
+                        div()
+                            .text_sm()
+                            .text_color(p.ink_2)
+                            .child("顶栏可切换 Global / Rule / Direct；下方可开关 TUN。"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "tick={} · mode={} · tun={} · cards={} · spark#{} · tray={} · {}",
-                        self.snapshot.tick,
-                        self.snapshot.proxy_mode.as_str(),
-                        if self.snapshot.tun_enable { "on" } else { "off" },
-                        if show_cards { "on" } else { "off" },
-                        self.sparkline.last_seq,
-                        self.tray.status_label(),
-                        self.snapshot.source_detail
-                    )))
+                    .when(debug, |el| {
+                        el.child(div().text_xs().text_color(p.ink_3).child(format!(
+                            "tick={} · mode={} · tun={} · cards={} · spark#{} · tray={} · {}",
+                            self.snapshot.tick,
+                            self.snapshot.proxy_mode.as_str(),
+                            if self.snapshot.tun_enable {
+                                "on"
+                            } else {
+                                "off"
+                            },
+                            if show_cards { "on" } else { "off" },
+                            self.sparkline.last_seq,
+                            self.tray.status_label(),
+                            self.snapshot.source_detail
+                        )))
+                    })
                     .child(
                         div()
                             .flex()
@@ -901,17 +942,18 @@ impl Desktop {
                                         }),
                                     ),
                             )
-                            .child(
-                                div().text_xs().text_color(p.ink_3).child(
-                                    "与 Settings 同源 · stub 仅模拟 · 真核心需管理员/wintun",
-                                ),
-                            ),
+                            .child(div().text_xs().text_color(p.ink_3).child(if debug {
+                                "与 Settings 同源 · stub 仅模拟 · 真核心需管理员/wintun"
+                            } else {
+                                "详情见 Settings · TUN"
+                            })),
                     ),
             )
     }
 
     /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 位图（采样才重绘 / 可左移）。
     fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
+        let debug = self.snapshot.debug_overlay;
         let chart_img = self.sparkline.png.as_ref().map(|bytes| {
             let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
             img(image)
@@ -940,14 +982,16 @@ impl Desktop {
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.accent)
-                            .child("Traffic · 采样曲线"),
+                            .child("Traffic"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "seq={} · n={} · rate={} · tiny-skia · 帧不重绘",
-                        self.sparkline.last_seq,
-                        self.snapshot.rate_history.len(),
-                        self.snapshot.rate_source.as_str()
-                    ))),
+                    .when(debug, |el| {
+                        el.child(div().text_xs().text_color(p.ink_3).child(format!(
+                            "seq={} · n={} · rate={} · tiny-skia · 帧不重绘",
+                            self.sparkline.last_seq,
+                            self.snapshot.rate_history.len(),
+                            self.snapshot.rate_source.as_str()
+                        )))
+                    }),
             )
             .when_some(chart_img, |el, img_el| el.child(img_el))
             .child(
@@ -1026,8 +1070,10 @@ impl Desktop {
                     .text_color(if delay.running { p.accent } else { p.ink_3 })
                     .child(if delay.running {
                         delay.label()
-                    } else {
+                    } else if self.snapshot.debug_overlay {
                         "点击行选节点 · 测速后台并行（≤6）· GET /group|proxies/.../delay".into()
+                    } else {
+                        "点击行选择节点 · 工具栏可测速".into()
                     })
             })
             .child(proxy_header(p))
@@ -1047,18 +1093,27 @@ impl Desktop {
                         this.proxy_table.scroll_by(dy, this.snapshot.proxies.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
                         this.status_error = false;
-                        this.status = format!(
-                            "scroll proxies · nav={} vitals={}",
-                            this.regions.count(RegionKind::Navigation),
-                            this.regions.count(RegionKind::Vitals),
-                        )
+                        this.status = if this.snapshot.debug_overlay {
+                            format!(
+                                "scroll proxies · nav={} vitals={}",
+                                this.regions.count(RegionKind::Navigation),
+                                this.regions.count(RegionKind::Vitals),
+                            )
+                        } else {
+                            "已滚动代理列表".into()
+                        }
                         .into();
                         cx.notify();
                     }))
                     .children(if total == 0 {
                         vec![empty_table_hint(
                             p,
-                            "暂无代理 · 接 Mihomo 后刷新，或切 stub 看占位列表",
+                            "暂无代理",
+                            if self.snapshot.debug_overlay {
+                                "接 Mihomo 后刷新，或切 stub 看占位列表"
+                            } else {
+                                "连接 Mihomo 核心后将显示节点列表"
+                            },
                         )
                         .into_any_element()]
                     } else {
@@ -1109,13 +1164,24 @@ impl Desktop {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("Connections"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "virtual {}–{} / {} · {}",
-                        window.first.saturating_add(1).min(total.max(1)),
-                        window.end(),
-                        total,
-                        self.snapshot.active_source.as_str()
-                    ))),
+                    .child(div().text_xs().text_color(p.ink_3).child(
+                        if self.snapshot.debug_overlay {
+                            format!(
+                                "virtual {}–{} / {} · {}",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total,
+                                self.snapshot.active_source.as_str()
+                            )
+                        } else {
+                            format!(
+                                "{}–{} / {}",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total
+                            )
+                        },
+                    )),
             )
             .child(connection_header(p))
             .child(
@@ -1160,10 +1226,14 @@ impl Desktop {
             .get(window.first..window.end())
             .unwrap_or(&[])
             .to_vec();
-        let src = if self.snapshot.stub {
-            "stub"
+        let src = if self.snapshot.debug_overlay {
+            if self.snapshot.stub {
+                "stub"
+            } else {
+                "mihomo /logs"
+            }
         } else {
-            "mihomo /logs"
+            ""
         };
 
         div()
@@ -1182,13 +1252,24 @@ impl Desktop {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("Logs"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "virtual {}–{} / {} · {} · 按因刷新",
-                        window.first.saturating_add(1).min(total.max(1)),
-                        window.end(),
-                        total,
-                        src
-                    ))),
+                    .child(div().text_xs().text_color(p.ink_3).child(
+                        if self.snapshot.debug_overlay {
+                            format!(
+                                "virtual {}–{} / {} · {} · 按因刷新",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total,
+                                src
+                            )
+                        } else {
+                            format!(
+                                "{}–{} / {}",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total
+                            )
+                        },
+                    )),
             )
             .child(log_header(p))
             .child(
@@ -1230,10 +1311,14 @@ impl Desktop {
             .get(window.first..window.end())
             .unwrap_or(&[])
             .to_vec();
-        let src = if self.snapshot.stub {
-            "stub"
+        let src = if self.snapshot.debug_overlay {
+            if self.snapshot.stub {
+                "stub"
+            } else {
+                "GET /rules"
+            }
         } else {
-            "GET /rules"
+            ""
         };
 
         div()
@@ -1246,24 +1331,36 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Rules · 只读"),
-                    )
+                    .child(div().text_lg().font_weight(gpui::FontWeight::MEDIUM).child(
+                        if self.snapshot.debug_overlay {
+                            "Rules · 只读"
+                        } else {
+                            "Rules"
+                        },
+                    ))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_xs().text_color(p.ink_3).child(format!(
-                                "virtual {}–{} / {} · {}",
-                                window.first.saturating_add(1).min(total.max(1)),
-                                window.end(),
-                                total,
-                                src
-                            )))
+                            .child(div().text_xs().text_color(p.ink_3).child(
+                                if self.snapshot.debug_overlay {
+                                    format!(
+                                        "virtual {}–{} / {} · {}",
+                                        window.first.saturating_add(1).min(total.max(1)),
+                                        window.end(),
+                                        total,
+                                        src
+                                    )
+                                } else {
+                                    format!(
+                                        "{}–{} / {}",
+                                        window.first.saturating_add(1).min(total.max(1)),
+                                        window.end(),
+                                        total
+                                    )
+                                },
+                            ))
                             .child(
                                 div()
                                     .id("btn-rules-external-edit")
@@ -1276,21 +1373,24 @@ impl Desktop {
                                     .border_color(p.stroke)
                                     .text_xs()
                                     .text_color(p.ink)
-                                    .child("外置编辑 D3b")
+                                    .child(if self.snapshot.debug_overlay {
+                                        "外置编辑 D3b"
+                                    } else {
+                                        "外置编辑"
+                                    })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
                                             match open_settings_in_editor() {
                                                 Ok(path) => {
                                                     this.status = format!(
-                                                        "D3b 已打开外置编辑器 · {}",
+                                                        "已打开外置编辑器 · {}",
                                                         path.display()
                                                     )
                                                     .into();
                                                 }
                                                 Err(e) => {
-                                                    this.status =
-                                                        format!("D3b 打开失败: {e}").into();
+                                                    this.status = format!("打开失败: {e}").into();
                                                 }
                                             }
                                             this.regions
@@ -1301,12 +1401,14 @@ impl Desktop {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.ink_3)
-                    .child("列表只读 · 规则 YAML 编辑走 Settings/配置外置编辑器（D3b）"),
-            )
+            .when(self.snapshot.debug_overlay, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.ink_3)
+                        .child("列表只读 · 规则 YAML 编辑走 Settings/配置外置编辑器（D3b）"),
+                )
+            })
             .child(rule_header(p))
             .child(
                 div()
@@ -1455,28 +1557,23 @@ fn toolbar_btn(
         )
 }
 
-fn empty_table_hint(p: Palette, text: &str) -> impl IntoElement {
+fn empty_table_hint(p: Palette, title: &str, hint: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .size_full()
-        .gap_1()
-        .p_6()
+        .gap_2()
+        .p_8()
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.ink_2)
-                .child(text.to_string()),
+                .child(title.to_string()),
         )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.ink_3)
-                .child("Argus light 空态 · 列表就绪后按因刷新"),
-        )
+        .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
 fn proxy_header(p: Palette) -> impl IntoElement {
@@ -1947,7 +2044,7 @@ mod tests {
         d.toggle_tun(false);
         assert!(d.snapshot.tun_enable);
         assert!(!d.status_error);
-        assert!(d.status.to_string().contains("stub"));
+        assert!(d.status.to_string().contains("TUN"));
         d.toggle_tun(false);
         assert!(!d.snapshot.tun_enable);
     }

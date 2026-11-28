@@ -226,6 +226,8 @@ pub struct UiSnapshot {
     pub rules: Vec<RuleRow>,
     /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
     pub home_show_cards: bool,
+    /// 开发用 Debug overlay（regions / stub 指示）；默认关。
+    pub debug_overlay: bool,
     /// Windows 系统代理是否由本应用设为开启（偏好；OS 实际状态以切换结果为准）。
     pub system_proxy: bool,
     /// TUN 是否开启（真核心读/写 `configs.tun.enable`；stub 为本地模拟态）。
@@ -304,6 +306,7 @@ impl UiSnapshot {
             logs: stub_logs(80),
             rules: stub_rules(40),
             home_show_cards: false,
+            debug_overlay: false,
             system_proxy: false,
             tun_enable: false,
             proxy_mode: ProxyMode::Rule,
@@ -538,6 +541,7 @@ impl Host {
         let mut snapshot = UiSnapshot::placeholder();
         snapshot.configured_source = config.source;
         snapshot.home_show_cards = config.home_show_cards;
+        snapshot.debug_overlay = config.debug_overlay;
         snapshot.system_proxy = config.system_proxy;
         snapshot.active_source = match config.source {
             DataSourceKind::Stub => ActiveSource::Stub,
@@ -664,6 +668,8 @@ impl Host {
         g.config.theme = settings.theme.clone();
         g.config.home_show_cards = settings.home_show_cards;
         g.snapshot.home_show_cards = settings.home_show_cards;
+        g.config.debug_overlay = settings.debug_overlay;
+        g.snapshot.debug_overlay = settings.debug_overlay;
         g.config.system_proxy = settings.system_proxy;
         g.snapshot.system_proxy = settings.system_proxy;
         g.config.profile_auto_refresh_secs = settings.profile_auto_refresh_secs;
@@ -691,6 +697,21 @@ impl Host {
             .unwrap_or_else(|e| e.into_inner())
             .config
             .home_show_cards
+    }
+
+    /// 开发用 Debug overlay；不自动落盘。
+    pub fn set_debug_overlay(&self, on: bool) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.debug_overlay = on;
+        g.snapshot.debug_overlay = on;
+    }
+
+    pub fn debug_overlay(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .debug_overlay
     }
 
     pub fn system_proxy_enabled(&self) -> bool {
@@ -801,9 +822,9 @@ impl Host {
         if g.snapshot.stub || g.client.is_none() {
             g.snapshot.tun_enable = enable;
             let msg = if enable {
-                "TUN ON（stub 模拟）· 真核心需管理员权限与 wintun/驱动".to_string()
+                "TUN 已开启（演示模式）· 接真核心后可能需管理员与 wintun".to_string()
             } else {
-                "TUN OFF（stub 模拟）".to_string()
+                "TUN 已关闭（演示模式）".to_string()
             };
             g.snapshot.last_action = Some(ActionNotice {
                 ok: true,
@@ -1140,6 +1161,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
     g.config.source = kind;
     g.snapshot.configured_source = kind;
     g.snapshot.home_show_cards = g.config.home_show_cards;
+    g.snapshot.debug_overlay = g.config.debug_overlay;
     g.snapshot.system_proxy = g.config.system_proxy;
     g.fail_streak = 0;
     g.proxy_refresh_countdown = 0;
@@ -1392,6 +1414,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     g.snapshot.down_rate = down_rate;
     g.snapshot.rate_source = RateSource::Stub;
     g.snapshot.home_show_cards = g.config.home_show_cards;
+    g.snapshot.debug_overlay = g.config.debug_overlay;
     g.snapshot.system_proxy = g.config.system_proxy;
     g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
     push_rate_sample(g);
@@ -1648,6 +1671,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             g.snapshot.active_source = ActiveSource::Mihomo;
             g.snapshot.stub = false;
             g.snapshot.home_show_cards = g.config.home_show_cards;
+            g.snapshot.debug_overlay = g.config.debug_overlay;
             g.snapshot.system_proxy = g.config.system_proxy;
             g.snapshot.source_detail = format!(
                 "mihomo {} · {} conns · rate={}",
@@ -1884,11 +1908,11 @@ mod tests {
         let host = Host::with_config(HostConfig::stub_only());
         assert!(!host.tun_enabled());
         let msg = host.set_tun_enable(true).unwrap();
-        assert!(msg.contains("stub"));
+        assert!(msg.contains("演示"));
         assert!(host.tun_enabled());
         assert!(host.snapshot().last_action.as_ref().unwrap().ok);
         let msg = host.set_tun_enable(false).unwrap();
-        assert!(msg.contains("OFF"));
+        assert!(msg.contains("关闭"));
         assert!(!host.tun_enabled());
     }
 

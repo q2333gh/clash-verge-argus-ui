@@ -77,9 +77,14 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_xs().text_color(p.ink_3).child(format!(
-                                "{total} files · 本地目录（无 Mihomo profiles API）"
-                            )))
+                            .child(div().text_xs().text_color(p.ink_3).child(if self
+                                .snapshot
+                                .debug_overlay
+                            {
+                                format!("{total} files · 本地目录（无 Mihomo profiles API）")
+                            } else {
+                                format!("{total} 个文件")
+                            }))
                             .child(profile_btn(
                                 "btn-profiles-refresh",
                                 "刷新",
@@ -91,7 +96,11 @@ impl Desktop {
                             ))
                             .child(profile_btn(
                                 "btn-profiles-open-dir",
-                                "打开目录 D3b",
+                                if self.snapshot.debug_overlay {
+                                    "打开目录 D3b"
+                                } else {
+                                    "打开目录"
+                                },
                                 p,
                                 cx,
                                 |this, _cx| match open_profiles_directory() {
@@ -110,9 +119,11 @@ impl Desktop {
                             )),
                     ),
             )
-            .child(div().text_xs().text_color(p.ink_3).child(format!(
-                "{dir} · 点行外置编辑 · 更新：sidecar {{stem}}.url 或头注释 # cvau-url:"
-            )))
+            .child(div().text_xs().text_color(p.ink_3).child(if self.snapshot.debug_overlay {
+                format!("{dir} · 点行外置编辑 · 更新：sidecar {{stem}}.url 或头注释 # cvau-url:")
+            } else {
+                format!("{dir} · 点击行可外置编辑")
+            }))
             .child(profile_header(p))
             .child(
                 div()
@@ -175,20 +186,20 @@ fn empty_profiles_hint(p: Palette) -> impl IntoElement {
         .items_center()
         .justify_center()
         .size_full()
-        .gap_1()
-        .p_6()
+        .gap_2()
+        .p_8()
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.ink_2)
-                .child("目录为空或仅有 README"),
+                .child("还没有配置文件"),
         )
         .child(
             div()
                 .text_xs()
                 .text_color(p.ink_3)
-                .child("点「打开目录」放入 yaml/json；订阅 URL 用 {stem}.url 或 # cvau-url:"),
+                .child("点「打开目录」放入 yaml/json 订阅文件即可。"),
         )
 }
 
