@@ -28,6 +28,7 @@ cargo --version
 | 跑 GPUI 窗 | `.\scripts\run-stub.ps1` 或 `just run` |
 | 无窗冒烟 | `.\scripts\run-stub.ps1 -Headless` 或 `cargo run -p cvau-shell -- --headless` |
 | 接真 Mihomo | `.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`（见 [`p1-realtime-data.md`](p1-realtime-data.md)） |
+| release 打包 | `.\scripts\build-release.ps1` 或 `just release` → `dist\cvau.exe` |
 | 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
 | 仅 test | `just test` / `cargo test --workspace` |
 
@@ -38,8 +39,9 @@ cargo --version
 | Workflow 文件 | 名 | 触发 | Runner | 做什么 |
 |---------------|-----|------|--------|--------|
 | `.github/workflows/ci.yml` | **ci** | `push`/`pull_request` → `main` | `windows-latest` | `fmt --check` → `clippy -D warnings` → `check` → `test` |
-| `.github/workflows/release-draft.yml` | **release-draft** | tag `v*` | `windows-latest` | 创建 Release **草稿**（无产物上传） |
+| `.github/workflows/release-draft.yml` | **release-draft** | tag `v*` | `windows-latest` | `build-release.ps1` → 上传 `cvau-<tag>-windows-x86_64.exe` + Release **草稿** |
 
+版本 / 安装 / 联 Mihomo：见 [`windows-release.md`](windows-release.md)。  
 Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续下一项。
 
 ## 3. 迭代循环（计划 → 实现 → 检查 → 合入 main）
@@ -85,7 +87,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 6. **P3b（已落地）**：`/logs` 流 + Logs 虚拟表；`GET /rules` 只读 + D3b；Home 迷你曲线（采样时钟）— [`p3b-logs-rules-curve.md`](p3b-logs-rules-curve.md)  
 7. **P3c（已落地）**：代理模式 Global/Rule/Direct；Proxies 选节点；Windows 托盘 stub — [`p3c-mode-proxy-tray.md`](p3c-mode-proxy-tray.md)  
 8. **P3d（已落地）**：真 Windows 托盘（tray-icon + HWND 显隐）；Profiles 本地目录轻量页 — [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)  
-9. 下一步：关窗到托盘 · Connections 增强 / tiny-skia 曲线纹理 · 订阅更新真接
+9. **Windows 打包发布（已落地）**：`build-release.ps1` → `dist/`；tag `v*` 草稿 Release 带 exe — [`windows-release.md`](windows-release.md)  
+10. 下一步：关窗到托盘 · Connections 增强 / tiny-skia 曲线纹理 · 订阅更新真接
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -97,7 +100,8 @@ crates/
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
-scripts/        # PowerShell 门禁 / 跑壳
+scripts/        # PowerShell 门禁 / 跑壳 / build-release
+dist/           # （gitignore）release 拷贝 cvau.exe
 ```
 
 - **禁止**把 `clash-verge-rev` 整仓打进本仓。  
@@ -132,6 +136,7 @@ scripts/        # PowerShell 门禁 / 跑壳
 | [README.md](README.md) | agentdocs 索引 |
 | [../README.md](../README.md) | 仓入口 + 决策表 |
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
+| [windows-release.md](windows-release.md) | Windows 打包与发布 |
 | [p2-settings-shell.md](p2-settings-shell.md) | P2 Settings 壳 |
 | [p1-realtime-data.md](p1-realtime-data.md) | P1 Mihomo + Connections |
 | [m1-gpui-shell.md](m1-gpui-shell.md) | M1 GPUI 壳 |
