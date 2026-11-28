@@ -2,7 +2,7 @@
 
 > 依据：`agentdocs/argus-ui-system.md`、`agentdocs/clash-verge-ui-map.md`  
 > 交付：用户可读计划（本文）。**不改业务代码、不开 PR。**  
-> 对象仓库：fork `q2333gh/clash-verge-rev`（快照 2.3.1）· 上游对照 `clash-verge-rev/clash-verge-rev`（2.6.0）· UI 真源：`q2333gh/Argus` / `Ray-lea/Argus`（GPUI）
+> 实施基线：上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0（D1）· UI 真源：`q2333gh/Argus` / `Ray-lea/Argus`（GPUI）· 历史对照：fork `q2333gh/clash-verge-rev` 2.3.1
 
 ---
 
@@ -10,16 +10,18 @@
 
 **Windows-only：以 Argus（GPUI）高性能 UI/UX 为真源，重做 Clash Verge 的 Windows UI 层；Rust 宿主统一 Mihomo/业务状态，现有 Tauri WebView + React/MUI 前端视为过渡并可废弃。**
 
-### 已锁定
+### 已锁定（btwl 拍板）
 
-| 项 | 决定 |
+| ID | 决定 |
 |----|------|
-| **平台** | **只专注 Windows**；近端不做 macOS/Linux UI 对等 |
-| **UI** | **全套复用 Argus 高性能 UI/UX** → GPUI 主路径（原选项 **C / 接近 B**）；**不是**「模式先行留 Tauri WebView」 |
+| **平台 / D2** | **Windows only** + **Argus GPUI 全套**（原 C / 接近 B）；否决「模式先行留 Tauri WebView」 |
+| **D1** | **(a)** 上游 `clash-verge-rev` ≥2.6.0 为实施基线 |
+| **D3** | **(b)** 外置编辑器为主（系统默认编辑器 + 监视写回；小场景可辅以 GPUI 简易编辑） |
+| **D4** | **(c)** 混合 Home：默认概况带，高级可恢复卡片 |
+| **D5** | 沿用 **Argus 主题**（`token` / `theme.json` 体系）；**废弃 `css_injection`**，不另起 Verge 主题 |
+| **WebView** | **过渡 / 可废弃**；不作为 UI 真源 |
 
-### 仍待拍板
-
-见文末 §6：D1 基线仓、D3 编辑器、D4 Home、D5 主题。
+完整决策表见 §6。
 
 ---
 
@@ -88,20 +90,20 @@ Argus 对照（复用，非照搬任务管理器业务）：
 | `regions.rs` 按因失效 | traffic / 滚动 / 悬停 / 切页分 Region |
 | `tables/` 自绘虚拟行 + `CellValues` | 代理 / 连接 / 规则 / 日志表 |
 | `charts/` + `motion::Clock` | 流量/延迟曲线 |
-| `theme.json` / `motion.json` | Verge 语义色 + 动效档位 |
+| `theme.json` / `motion.json` | 沿用 Argus token 体系（D5）；语义色 + 动效档位 |
 | `vendor/gpui-pre` 补丁 | Windows 性能上限依赖；评估引入或对齐补丁集 |
 
 ### 2.2 分阶段路径（GPUI 主路径）
 
 #### 阶段 0 — 基线选仓与契约冻结
 
-1. **定基线仓**（D1）：建议上游 `dev` ≥2.6.0 或 fork 变基后再做。
+1. **定基线仓**（D1 已锁）：上游 `clash-verge-rev` ≥2.6.0 为实施基线。
 2. **冻结契约**（只读抽取）：
    - `cmds.ts` ↔ `src-tauri/src/cmd/*` / `lib.rs` `generate_handler!`
    - Mihomo `/traffic` `/connections` `/logs` `/proxies` …
    - 事件：`verge://refresh-*`、`profile-changed`、`verge://notice-message` …
    - `types.d.ts` DTO
-3. 输出：`internal/contracts-freeze.md`。
+3. 输出：契约冻结文档（本仓或实施仓 `docs/` / `agentdocs/`）。
 4. 明确：**新 UI 代码落在 GPUI crate**；`src/` React 树进入维护/废弃通道。
 
 #### 阶段 1 — 宿主统一实时状态（给 GPUI 喂数）
@@ -145,16 +147,16 @@ Argus 对照（复用，非照搬任务管理器业务）：
 | 策略 | 说明 | 与 Win GPUI 主路径 |
 |------|------|-------------------|
 | E1 Monaco/WebView 编辑岛 | 为编辑单独拉起 WebView 或残留 React | 仅可作极短期过渡；**不建议锁定** |
-| E2 外置编辑器 | 系统默认编辑器打开文件 + 监视写回 / 校验 | **推荐默认** |
-| E3 GPUI 原生简易编辑 | `widgets::input` 多行 + 有限高亮，无完整 YAML schema | 应急 / 小文件 |
+| E2 外置编辑器 | 系统默认编辑器打开文件 + 监视写回 / 校验 | **已锁定为主（D3）** |
+| E3 GPUI 原生简易编辑 | `widgets::input` 多行 + 有限高亮，无完整 YAML schema | 小场景辅用 |
 
-Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本阶段 **不阻塞 M1**。
+Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 **D3=E2 为主** 接入。本阶段 **不阻塞 M1**。
 
 #### 阶段 5 — Settings / Profiles 余页 / 废弃 WebView
 
 - Settings 四块 + Viewer 对话框：用 GPUI dialogs/menus（Argus `dialogs/presence` 动效）。
 - Profiles 列表、Unlock、Test；i18n → `locales/` 风格键表。
-- 主题扩展替代 `css_injection`（D5）。
+- 主题：沿用 Argus `token`/`theme.json`，废弃 `css_injection`（**D5 已锁**）。
 - **正式宣布 Tauri WebView 前端废弃**：停止维护 `src/pages` / MUI；构建可裁掉前端 dist。
 - 护栏：借鉴 Argus `perf-*.mjs` / `ui-shots.mjs` / `window-probe`。
 
@@ -173,10 +175,10 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本�
 | P1 | Connections 虚拟表 | Argus `TableBody` | 5 | |
 | P1 | Logs | | 3 | |
 | P2 | Rules | | 3 | |
-| P2 | Home 概况带 | Argus vitals；待 D4 | 5 | |
+| P2 | Home 概况带 | Argus vitals；**D4=混合** | 5 | 默认概况带，高级可恢复卡片 |
 | P2 | Settings 对话框矩阵 | | 13 | |
 | P3 | Profiles CRUD/订阅 | | 8 | 不含深度编辑 |
-| P3 | 编辑器策略落地 | E2/E3 | 8–13 | 待 D3；无 Monaco |
+| P3 | 编辑器策略落地 | E2 为主 / E3 辅 | 8–13 | **D3 已锁**；无 Monaco |
 | P3 | Unlock / Test | | 3 | |
 | P4 | i18n + 废弃 WebView 构建裁剪 | | 5 | |
 | P4 | 性能/截图护栏 | Argus scripts | 3 | |
@@ -189,14 +191,14 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本�
 
 | 风险 | 等级 | 说明 | 缓解 |
 |------|------|------|------|
-| **Monaco 不可用** | 高 | GPUI 无嵌入式 IDE | D3 锁定 E2（主）/ E3；E1 仅短期且与废弃 WebView 冲突 |
+| **Monaco 不可用** | 高 | GPUI 无嵌入式 IDE | **D3 已锁** E2（主）/ E3 辅；E1 仅短期且与废弃 WebView 冲突 |
 | **MUI 整树废弃成本** | 高 | 全部页面须 GPUI 重写 | 按页迁移；WebView 冻结功能；不双写新特性 |
 | **双通道竞态** | 高 | 旧前端仍可能私开 WS | 阶段 1 宿主独占；过渡期禁用 Web 侧新 socket |
-| **Fork 2.3.1 vs 上游 2.6.0** | 高 | 导航/layout 已变 | D1 选上游或变基 |
+| **Fork 2.3.1 vs 上游 2.6.0** | 高 | 导航/layout 已变 | **D1 已锁**上游 ≥2.6.0 |
 | 代理 DTO 前端拼装迁宿主 | 中高 | 行为回归 | fixture 契约测试 |
 | WebView 启动握手 | 中 | `notify_ui_ready` 绑 WebView | GPUI ready 语义替换 |
 | Argus vendored 补丁引入 | 中 | 许可/维护/与 Verge Cargo 集成 | 评估 submodule / 抽取补丁集；Win-only 可接受 |
-| `css_injection` 破坏性 | 中 | 用户自定义 CSS 失效 | D5；迁移说明 |
+| `css_injection` 破坏性 | 中 | 用户自定义 CSS 失效 | **D5 已锁**废弃注入；沿用 Argus token/`theme.json`；迁移说明 |
 | 业务内核与 GPUI 进程模型 | 中 | 原 Tauri 窗口生命周期假设 | 壳层重绑 tray/lightweight；内核 cmd 尽量复用 |
 | i18n 键散落 | 低中 | | 抽键表进 GPUI locales |
 
@@ -218,7 +220,7 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本�
 4. **Theme token**：light/dark 语义色（上传/下载/accent），对齐 Argus token 思路。
 5. 区域失效可演示：切页 / 采样 /（若有表）滚动 路径分离。
 
-**范围（明确不做）**：Monaco/深度编辑、Settings 全量重画、Home 卡片墙定案、废弃 WebView 构建裁剪、macOS/Linux。
+**范围（明确不做）**：Monaco/深度编辑、Settings 全量重画、Home 高级卡片恢复（D4 高级项可后置）、废弃 WebView 构建裁剪、macOS/Linux。
 
 **Demo 话术**：启动 Windows GPUI 窗口 → 点导航切换 → 见流量跳动 **或** 滚动代理列表仍流畅 → 说明数据来自宿主快照而非 WebView。
 
@@ -231,49 +233,25 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本�
 
 ---
 
-## 6. 决策状态
+## 6. 决策状态（全部已锁定 · btwl）
 
-### 已锁定（btwl）
+| ID | 选项 | 决定 |
+|----|------|------|
+| **平台 / D2** | Win-only + Argus GPUI 全套 | **已锁定**；否决「模式先行留 Tauri WebView」 |
+| **D1** | 产品基线仓 | **(a)** 上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0 为实施基线 |
+| **D3** | 配置/YAML 编辑器 | **(b)** 外置编辑器为主（E2）；小场景可辅 E3；不长期依赖 Monaco/WebView 编辑岛 |
+| **D4** | Home 信息架构 | **(c)** 混合：默认概况带，高级可恢复卡片 |
+| **D5** | 主题扩展 | 沿用 **Argus** `token` / `theme.json` 体系；**废弃 `css_injection`**；不另起 Verge 主题 |
+| **WebView** | 旧前端命运 | **过渡 / 可废弃**；不作为 UI 真源 |
 
-| ID | 决定 |
-|----|------|
-| **平台** | **Windows only**；近端不做 macOS/Linux UI 对等 |
-| **D2 UI** | **Argus GPUI 全套复用**为主路径（原 C / 接近 B）；否决「模式先行留 Tauri WebView」 |
-| **WebView** | **过渡 / 可废弃**；不作为 UI 真源 |
+备选曾考虑、现已否决或降级：
 
-### 仍需拍板
-
-#### D1 — 产品基线仓
-
-- **(a)** 上游 `clash-verge-rev/clash-verge-rev` `dev`（≥2.6.0）为唯一实施基线  
-- **(b)** 继续 fork `q2333gh/clash-verge-rev` 2.3.1（接受落后）  
-- **(c)** fork 变基到上游后再开 GPUI UI  
-
-**建议**：**(a) 或 (c)**。
-
-#### D3 — 配置/YAML 编辑器（GPUI 约束）
-
-- **(a)** E1：短期 WebView/Monaco 编辑岛（与废弃 WebView 冲突，仅过渡）  
-- **(b)** E2：系统外置编辑器 + 文件监视写回（**推荐**）  
-- **(c)** E3：GPUI 原生简易编辑器（功能降级）  
-
-**建议**：**(b)**，小场景辅以 **(c)**；避免长期依赖 **(a)**。
-
-#### D4 — Home 信息架构
-
-- **(a)** Argus 式概况数字带 + 主工作区，卡片墙降级  
-- **(b)** 保留可配置卡片墙（GPUI 重实现）  
-- **(c)** 混合：默认概况带，高级可恢复卡片  
-
-**建议**：**(a) 或 (c)**（更贴 Argus UX）。
-
-#### D5 — 主题扩展
-
-- **(a)** 废弃 `css_injection`，仅 token/色板扩展（**与 GPUI 一致，推荐**）  
-- **(b)** 过渡期文档标明「仅旧 WebView 支持注入」  
-- **(c)** M1 不触及，主题阶段再定  
-
-**建议**：M1 用 **(c)**；正式主题阶段锁定 **(a)**。
+| ID | 未采纳 |
+|----|--------|
+| D1 (b)/(c) | 继续 fork 2.3.1 / 先变基再开 UI — 不作为实施基线 |
+| D3 (a) | Monaco/WebView 编辑岛 — 仅可极短期过渡，不锁定 |
+| D4 (a)/(b) | 纯概况带 / 纯卡片墙 — 采用混合 (c) |
+| D5 另起 Verge 主题或保留注入 | 否决；与 Argus token 体系对齐 |
 
 ---
 
@@ -281,19 +259,18 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 D3 接入。本�
 
 | 文档 | 路径 |
 |------|------|
-| Argus UI 体系分析 | [`agentdocs/argus-ui-system.md`](../agentdocs/argus-ui-system.md) |
-| Clash Verge UI 映射 | [`agentdocs/clash-verge-ui-map.md`](../agentdocs/clash-verge-ui-map.md) |
+| Argus UI 体系分析 | `agentdocs/argus-ui-system.md` |
+| Clash Verge UI 映射 | `agentdocs/clash-verge-ui-map.md` |
 | Argus 前端关键 | `src-gpui/src/frontend.rs` · `regions.rs` · `tables/` · `charts/` · `theme.rs` · `motion.rs` |
 | Argus 文档 | `docs/architecture/frontend.md` · `docs/design/README.md` · `docs/development/performance.md` |
 | Verge 契约入口（冻结用） | `services/cmds.ts` · `api.ts` · `app-data-provider.tsx` · `src-tauri/src/cmd/` |
 
 ---
 
-## 8. 下一步（待 D1/D3/D4/D5）
+## 8. 下一步（决策已齐 · 可实施）
 
-1. 拍板 D1（基线仓）。  
-2. 阶段 0 契约冻结 + 阶段 1 `UiSnapshot` 骨架。  
-3. 实施 **M1：Windows GPUI 壳 + 导航 + 流量或代理列表**。  
-4. 拍板 D3/D4/D5 后排编辑器、Home、主题扩展与 WebView 废弃。  
+1. 以 **上游 ≥2.6.0** 做阶段 0 契约冻结 + 阶段 1 `UiSnapshot` 骨架。  
+2. 实施 **M1：Windows GPUI 壳 + 导航 + 流量或代理列表**（Theme 走 Argus token）。  
+3. 按锁定项排期：Home 混合（D4）→ 外置编辑器（D3）→ 废弃 `css_injection` / WebView。  
 
 **本文不修改业务代码、不创建 PR。**
