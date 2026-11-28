@@ -91,7 +91,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 10. **P3e（已落地）**：Proxies delay 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度 — [`p3e-delay-profiles-sysproxy.md`](p3e-delay-profiles-sysproxy.md)  
 11. **P3f（已落地）**：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列 — [`p3f-sysproxy-close-tray.md`](p3f-sysproxy-close-tray.md)  
 12. **P3g（已落地）**：tiny-skia 曲线位图 · 测速进度/并行≤6 · Profiles 定时刷新 — [`p3g-curve-delay-refresh.md`](p3g-curve-delay-refresh.md)  
-13. 下一步：虚拟表性能护栏 · Connections 细节 · 更多 Argus Region 对齐
+13. **P3h（已落地）**：TUN Settings/Home 开关 · `PATCH /configs` tun.enable · stub 模拟 + 管理员/驱动说明 — [`p3h-tun-mode.md`](p3h-tun-mode.md)  
+14. 下一步：虚拟表性能护栏 · Connections 细节 · 更多 Argus Region 对齐
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -141,6 +142,7 @@ dist/           # （gitignore）release 拷贝 cvau.exe
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
 | [windows-release.md](windows-release.md) | Windows 打包与发布 |
 | [p3f-sysproxy-close-tray.md](p3f-sysproxy-close-tray.md) | P3f 系统代理 / 关窗托盘 / Connections |
+| [p3h-tun-mode.md](p3h-tun-mode.md) | P3h TUN 开关 / stub 模拟 |
 | [p3g-curve-delay-refresh.md](p3g-curve-delay-refresh.md) | P3g 曲线 / 测速进度 / 订阅定时刷新 |
 | [p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md) | P3e 测速 / 订阅 / sysproxy |
 | [p2-settings-shell.md](p2-settings-shell.md) | P2 Settings 壳 |

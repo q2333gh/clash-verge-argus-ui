@@ -59,10 +59,11 @@ cd X:\code\clash-verge-argus-ui
 1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView；默认 `auto`，无 Mihomo 则 `fallback-stub`）。  
 2. 侧栏：Home / Proxies / Profiles / Connections / Rules / Logs / Settings；速率同源（`rate=traffic|totals-delta|stub`）。  
 3. 顶栏：**Global / Rule / Direct** 模式切换（`PATCH /configs`）；Proxies **点行选节点**（失败见底栏）。  
-4. Home D4c：概况数字 + **迷你流量曲线** + Mode；**真 Windows 托盘**（显隐/退出）。  
-5. Connections / Proxies / Logs / Rules 虚拟表；Profiles 本地目录；Rules 外置编辑 D3b。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
+4. Home D4c：概况数字 + **迷你流量曲线** + Mode / TUN；**真 Windows 托盘**（显隐/退出）。  
+5. Settings：**系统代理**（WinINET）+ **TUN**（`PATCH /configs` tun.enable；stub 本地模拟并提示管理员/wintun）。  
+6. Connections / Proxies / Logs / Rules 虚拟表；Profiles 本地目录；Rules 外置编辑 D3b。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
 
-细节：[`agentdocs/p3d-profiles-real-tray.md`](agentdocs/p3d-profiles-real-tray.md) · [`agentdocs/p3c-mode-proxy-tray.md`](agentdocs/p3c-mode-proxy-tray.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
+细节：[`agentdocs/p3h-tun-mode.md`](agentdocs/p3h-tun-mode.md) · [`agentdocs/p3d-profiles-real-tray.md`](agentdocs/p3d-profiles-real-tray.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
 
 ### UI 截图（P3d）
 
