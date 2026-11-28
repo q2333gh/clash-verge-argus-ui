@@ -37,3 +37,7 @@ test:
 # release 打包 → dist/cvau.exe
 release:
     powershell -NoProfile -File scripts/build-release.ps1
+
+# Release 池：build + gh draft/upload（见 agentdocs/windows-release.md）
+publish-release:
+    powershell -NoProfile -File scripts/publish-release.ps1

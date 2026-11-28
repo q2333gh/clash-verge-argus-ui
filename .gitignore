@@ -1,5 +1,6 @@
 /target/
 /dist/
+/agentdocs/release-logs/*.log
 **/*.rs.bk
 Cargo.lock.bak
 .idea/
