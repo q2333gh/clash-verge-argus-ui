@@ -93,7 +93,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 12. **P3g（已落地）**：tiny-skia 曲线位图 · 测速进度/并行≤6 · Profiles 定时刷新 — [`p3g-curve-delay-refresh.md`](p3g-curve-delay-refresh.md)  
 13. **P3h（已落地）**：TUN Settings/Home 开关 · `PATCH /configs` tun.enable · stub 模拟 + 管理员/驱动说明 — [`p3h-tun-mode.md`](p3h-tun-mode.md)  
 14. **UI 打磨（进行中，未宣称完成）**：Debug overlay 默认关 · 侧栏/空态 · TUN 说明 — [`ui-polish-debug-overlay.md`](ui-polish-debug-overlay.md)  
-15. 下一步：真图标资源 · Verge 级 Profiles · TUN 提权体验 · 虚拟表性能护栏
+15. **图标 / i18n / Dark（已落地切片）**：侧栏 SVG · zh-CN/en · Dark 快速校对 — [`icons-i18n-dark.md`](icons-i18n-dark.md)  
+16. 下一步：Verge 级 Profiles · TUN 提权体验 · 全页 i18n / 暗色精修 · 虚拟表性能护栏
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -144,6 +145,7 @@ dist/           # （gitignore）release 拷贝 cvau.exe
 | [windows-release.md](windows-release.md) | Windows 打包与发布 |
 | [p3f-sysproxy-close-tray.md](p3f-sysproxy-close-tray.md) | P3f 系统代理 / 关窗托盘 / Connections |
 | [ui-polish-debug-overlay.md](ui-polish-debug-overlay.md) | Debug overlay / 空态 / 已完成 vs 仍缺 |
+| [icons-i18n-dark.md](icons-i18n-dark.md) | 侧栏 SVG / i18n / Dark 校对 |
 | [p3h-tun-mode.md](p3h-tun-mode.md) | P3h TUN 开关 / stub 模拟 |
 | [p3g-curve-delay-refresh.md](p3g-curve-delay-refresh.md) | P3g 曲线 / 测速进度 / 订阅定时刷新 |
 | [p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md) | P3e 测速 / 订阅 / sysproxy |

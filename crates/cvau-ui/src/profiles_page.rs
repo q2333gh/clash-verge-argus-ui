@@ -136,7 +136,7 @@ impl Desktop {
                     .rounded_md()
                     .bg(p.layer)
                     .children(if total == 0 {
-                        vec![empty_profiles_hint(p).into_any_element()]
+                        vec![empty_profiles_hint(p, self.locale()).into_any_element()]
                     } else {
                         self.profiles
                             .iter()
@@ -179,7 +179,8 @@ fn profile_btn(
         )
 }
 
-fn empty_profiles_hint(p: Palette) -> impl IntoElement {
+fn empty_profiles_hint(p: Palette, locale: crate::i18n::Locale) -> impl IntoElement {
+    use crate::i18n::t;
     div()
         .flex()
         .flex_col()
@@ -193,13 +194,13 @@ fn empty_profiles_hint(p: Palette) -> impl IntoElement {
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.ink_2)
-                .child("还没有配置文件"),
+                .child(t(locale, "empty.profiles.title")),
         )
         .child(
             div()
                 .text_xs()
                 .text_color(p.ink_3)
-                .child("点「打开目录」放入 yaml/json 订阅文件即可。"),
+                .child(t(locale, "empty.profiles.hint")),
         )
 }
 

@@ -19,6 +19,7 @@ mod logs;
 mod mihomo;
 mod profiles;
 mod settings;
+mod sys_theme;
 #[cfg(windows)]
 mod sysproxy;
 mod traffic;
@@ -35,6 +36,7 @@ pub use settings::{
     config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
     open_settings_in_editor, save_settings, settings_path, AppSettings,
 };
+pub use sys_theme::system_prefers_dark;
 #[cfg(windows)]
 pub use sysproxy::{
     disable_system_proxy, enable_system_proxy, get_system_proxy, DEFAULT_BYPASS as SYSPROXY_BYPASS,
@@ -660,12 +662,26 @@ impl Host {
         g.config.layer_theme = ConfigLayer::SettingsFile;
     }
 
+    /// 更新界面语言（`system`/`zh-CN`/`en`）；不落盘。
+    pub fn set_locale(&self, locale: &str) {
+        let loc = locale.trim();
+        let normalized = match loc {
+            "system" | "auto" => "system",
+            "zh-CN" | "zh" | "zh_CN" | "zh-Hans" => "zh-CN",
+            "en" | "en-US" | "en_US" => "en",
+            _ => return,
+        };
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.locale = normalized.into();
+    }
+
     /// 用 settings.json 字段热更新连接参数并重建客户端（不读 CLI/env）。
     pub fn apply_persisted_connection(&self, settings: &AppSettings) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.config.mihomo_url = settings.mihomo_url.clone();
         g.config.mihomo_secret = settings.mihomo_secret.clone();
         g.config.theme = settings.theme.clone();
+        g.config.locale = settings.locale.clone();
         g.config.home_show_cards = settings.home_show_cards;
         g.snapshot.home_show_cards = settings.home_show_cards;
         g.config.debug_overlay = settings.debug_overlay;

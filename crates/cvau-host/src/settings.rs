@@ -24,6 +24,9 @@ pub struct AppSettings {
     /// `light` | `dark` | `system`
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// `system` | `zh-CN` | `en`
+    #[serde(default = "default_locale")]
+    pub locale: String,
     /// `auto` | `mihomo` | `stub`
     #[serde(default = "default_data_source")]
     pub data_source: String,
@@ -49,6 +52,10 @@ fn default_theme() -> String {
     "light".into()
 }
 
+fn default_locale() -> String {
+    "system".into()
+}
+
 fn default_data_source() -> String {
     "auto".into()
 }
@@ -61,6 +68,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            locale: default_locale(),
             data_source: default_data_source(),
             mihomo_url: default_mihomo_url(),
             mihomo_secret: None,
@@ -81,12 +89,19 @@ impl AppSettings {
         self.data_source = kind.as_str().to_string();
     }
 
-    /// 规范化 theme 字段。
+    /// 规范化 theme / locale 字段。
     pub fn normalize(&mut self) {
         let t = self.theme.trim().to_ascii_lowercase();
         self.theme = match t.as_str() {
             "light" | "dark" | "system" => t,
             _ => default_theme(),
+        };
+        let loc = self.locale.trim();
+        self.locale = match loc {
+            "system" | "auto" => "system".into(),
+            "zh-CN" | "zh" | "zh_CN" | "zh-Hans" => "zh-CN".into(),
+            "en" | "en-US" | "en_US" => "en".into(),
+            _ => default_locale(),
         };
         if DataSourceKind::parse(&self.data_source).is_none() {
             self.data_source = default_data_source();
