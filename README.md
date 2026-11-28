@@ -2,7 +2,7 @@
 
 **Windows-only**：以 **Argus（GPUI）** 为 UI 真源，重做 Clash Verge Rev 的 Windows UI 层。
 
-本仓是 **docs + scaffold + M1–P3c GPUI 壳**（Rust workspace：实时数据、Settings、模式/选节点、`/traffic`+Home 曲线+`/proxies`+`/logs`+`/rules`、托盘 stub），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
+本仓是 **docs + scaffold + M1–P3d GPUI 壳**（Rust workspace：实时数据、Settings、模式/选节点、Profiles、真托盘、`/traffic`+Home 曲线+`/proxies`+`/logs`+`/rules`），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
 
 | | |
 |--|--|
@@ -26,21 +26,43 @@
 cd X:\code\clash-verge-argus-ui
 .\scripts\fmt.ps1
 .\scripts\check.ps1           # 对齐 CI：fmt + clippy + check + test
-.\scripts\run-stub.ps1        # M1：打开 GPUI 窗口
+.\scripts\run-stub.ps1        # 打开 GPUI 窗口
 .\scripts\run-stub.ps1 -Headless
+.\scripts\build-release.ps1   # → dist\cvau.exe
 ```
 
-可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run`。
+可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run` / `just release`。
 
-### Demo（M1–P3c）
+### 安装 / 运行 / 联 Mihomo
+
+本阶段**无安装器**：`dist\cvau.exe` 或 Release 附件直接运行。
+
+1. 启动 Mihomo，开启 external-controller（常见 `http://127.0.0.1:9090`）。  
+2. 运行：`.\dist\cvau.exe`，或 `.\dist\cvau.exe --mihomo-url http://127.0.0.1:9090`（有 secret 再加 `--mihomo-secret`）。  
+3. 开发态等价：`.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`。  
+4. 默认数据源 `auto`：能连则真源，否则 `fallback-stub`。
+
+细节：[`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
+
+### 版本号约定
+
+| | |
+|--|--|
+| Cargo | `[workspace.package] version`（当前 **0.1.0**） |
+| Tag | **`vX.Y.Z`**，与 workspace version 对齐（例 `v0.1.0`） |
+| 产物 | 本地 `dist\cvau.exe`；Release `cvau-vX.Y.Z-windows-x86_64.exe` |
+
+推 tag `v*` → workflow **`release-draft`** 打 Windows artifact 并创建草稿 Release。
+
+### Demo（M1–P3d）
 
 1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView；默认 `auto`，无 Mihomo 则 `fallback-stub`）。  
-2. 侧栏：Home / Proxies / Connections / Rules / Logs / Settings；速率同源（`rate=traffic|totals-delta|stub`）。  
+2. 侧栏：Home / Proxies / Profiles / Connections / Rules / Logs / Settings；速率同源（`rate=traffic|totals-delta|stub`）。  
 3. 顶栏：**Global / Rule / Direct** 模式切换（`PATCH /configs`）；Proxies **点行选节点**（失败见底栏）。  
-4. Home D4c：概况数字 + **迷你流量曲线** + Mode；托盘按钮为 **stub**（见 agentdocs）。  
-5. Connections / Proxies / Logs / Rules 虚拟表；Rules 外置编辑 D3b。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
+4. Home D4c：概况数字 + **迷你流量曲线** + Mode；**真 Windows 托盘**（显隐/退出）。  
+5. Connections / Proxies / Logs / Rules 虚拟表；Profiles 本地目录；Rules 外置编辑 D3b。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
 
-细节：[`agentdocs/p3c-mode-proxy-tray.md`](agentdocs/p3c-mode-proxy-tray.md) · [`agentdocs/p3b-logs-rules-curve.md`](agentdocs/p3b-logs-rules-curve.md) · [`agentdocs/p2-settings-shell.md`](agentdocs/p2-settings-shell.md)。
+细节：[`agentdocs/p3d-profiles-real-tray.md`](agentdocs/p3d-profiles-real-tray.md) · [`agentdocs/p3c-mode-proxy-tray.md`](agentdocs/p3c-mode-proxy-tray.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
 
 ### UI 截图（P3d）
 
@@ -51,11 +73,12 @@ cd X:\code\clash-verge-argus-ui
 ```
 crates/cvau-shell   # Windows GPUI 壳入口（bin: cvau）
 crates/cvau-host    # UiSnapshot / MihomoClient / Host tick
-crates/cvau-ui      # Desktop / nav / theme / regions / tables / settings_page
+crates/cvau-ui      # Desktop / nav / theme / regions / tables / settings / profiles / tray
 docs/               # 用户可读可执行计划
-agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3c 说明
-scripts/            # PowerShell 门禁
-.github/workflows/  # ci · release-draft
+agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3d + 发布说明
+scripts/            # PowerShell 门禁 / run-stub / build-release
+dist/               # （gitignore）release 拷贝：cvau.exe
+.github/workflows/  # ci · release-draft（tag v* → Windows exe）
 ```
 
 ## 文档入口
@@ -64,6 +87,8 @@ scripts/            # PowerShell 门禁
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
 | **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main |
+| **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release.ps1`、tag/`v*`、安装运行联 Mihomo |
+| **[P3d profiles/tray](agentdocs/p3d-profiles-real-tray.md)** | 真托盘、Profiles 本地目录 |
 | **[P3c mode/select/tray](agentdocs/p3c-mode-proxy-tray.md)** | 代理模式、选节点、托盘 stub |
 | **[P3b logs/rules/curve](agentdocs/p3b-logs-rules-curve.md)** | `/logs`、`/rules` 只读、Home 迷你曲线 |
 | **[P3 traffic/Home/proxies](agentdocs/p3-traffic-home-proxies.md)** | `/traffic` 速率、D4c Home、`/proxies` |
@@ -79,9 +104,9 @@ scripts/            # PowerShell 门禁
 | Workflow | 作用 |
 |----------|------|
 | **`ci`** | PR / push `main`：Windows 上 `fmt` + `clippy` + `check` + `test` |
-| **`release-draft`** | tag `v*`：创建 Release 草稿骨架 |
+| **`release-draft`** | tag `v*`：`cargo build --release` → 上传 `cvau-<tag>-windows-x86_64.exe` + Release 草稿 |
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3d** 已合入（含真 Windows 托盘、Profiles 本地目录轻量页）。下一步：关窗到托盘 · Connections 增强 · tiny-skia 曲线 · 订阅更新真接。  
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3d** 已合入；**Windows 打包/发布**（`build-release.ps1` + tag 产物）已接线。下一步：关窗到托盘 · Connections 增强 · tiny-skia 曲线 · 订阅更新真接。  
 Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。

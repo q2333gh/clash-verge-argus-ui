@@ -33,3 +33,7 @@ clippy:
 # 单元测试
 test:
     cargo test --workspace --all-targets
+
+# release 打包 → dist/cvau.exe
+release:
+    powershell -NoProfile -File scripts/build-release.ps1

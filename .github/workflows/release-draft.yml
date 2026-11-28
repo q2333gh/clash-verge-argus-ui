@@ -1,7 +1,6 @@
 name: release-draft
 
-# 骨架：tag 推送时创建 GitHub Release 草稿（不上传产物）。
-# 后续接 Windows 打包产物后扩展 upload-artifact / softprops/action-gh-release。
+# tag `v*`：Windows release 构建 + 上传 exe 到 GitHub Release 草稿。
 
 on:
   push:
@@ -11,13 +10,44 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  draft:
-    name: Create release draft
+  windows:
+    name: Build Windows + draft release
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release (dist/cvau.exe)
+        shell: pwsh
+        run: .\scripts\build-release.ps1
+
+      - name: Stage named artifact
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $src = "dist\cvau.exe"
+          $named = "dist\cvau-$tag-windows-x86_64.exe"
+          Copy-Item -Force $src $named
+          Get-Item $named | Format-List FullName, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cvau-${{ github.ref_name }}-windows-x86_64
+          path: dist/cvau-${{ github.ref_name }}-windows-x86_64.exe
+          if-no-files-found: error
 
       - name: Create draft release
         uses: softprops/action-gh-release@v2
@@ -25,10 +55,20 @@ jobs:
           draft: true
           generate_release_notes: true
           name: ${{ github.ref_name }}
+          files: dist/cvau-${{ github.ref_name }}-windows-x86_64.exe
           body: |
             ## clash-verge-argus-ui ${{ github.ref_name }}
 
-            Windows-only Argus/GPUI Clash Verge remake scaffold.
-            产物上传尚未接线；本草稿由 `release-draft` workflow 自动创建。
+            Windows-only Argus/GPUI Clash Verge remake.
+
+            ### 产物
+            - `cvau-${{ github.ref_name }}-windows-x86_64.exe` — 主程序（`cvau-shell` release）
+
+            ### 运行
+            1. 先启动 Mihomo（external-controller，常见 `http://127.0.0.1:9090`）。
+            2. 运行 exe；或 `cvau.exe --mihomo-url http://127.0.0.1:9090`。
+            3. 无 Mihomo 时默认 `auto` → `fallback-stub`。
+
+            版本约定：tag `vX.Y.Z` 应对齐 workspace `version`（见 README）。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
