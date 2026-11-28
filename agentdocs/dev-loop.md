@@ -29,6 +29,7 @@ cargo --version
 | 无窗冒烟 | `.\scripts\run-stub.ps1 -Headless` 或 `cargo run -p cvau-shell -- --headless` |
 | 接真 Mihomo | `.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`（见 [`p1-realtime-data.md`](p1-realtime-data.md)） |
 | release 打包 | `.\scripts\build-release.ps1` 或 `just release` → `dist\cvau.exe` |
+| **Release 池发布** | `.\scripts\publish-release.ps1` 或 `just publish-release` → draft + 上传 exe |
 | 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
 | 仅 test | `just test` / `cargo test --workspace` |
 
@@ -41,8 +42,8 @@ cargo --version
 | `.github/workflows/ci.yml` | **ci** | `push`/`pull_request` → `main` | `windows-latest` | `fmt --check` → `clippy -D warnings` → `check` → `test` |
 | `.github/workflows/release-draft.yml` | **release-draft** | tag `v*` | `windows-latest` | `build-release.ps1` → 上传 `cvau-<tag>-windows-x86_64.exe` + Release **草稿** |
 
-版本 / 安装 / 联 Mihomo：见 [`windows-release.md`](windows-release.md)。  
-Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续下一项。
+版本 / 安装 / 联 Mihomo / **Release 池**：见 [`windows-release.md`](windows-release.md)。  
+Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **功能合 main 后跑 Release 池**（可另开 worker）。
 
 ## 3. 迭代循环（计划 → 实现 → 检查 → 合入 main）
 
@@ -54,7 +55,23 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 ② 实现     只改本切片；不整仓抄 Argus；依赖/目录约定见 crate LAYOUT
 ③ 检查     .\scripts\check.ps1（失败则修到绿）
 ④ 集成     commit → 本机 gh 直推 / 自动合入 main → 等 CI ci 通过
+⑤ Release  功能合 main 后 → **Release 池**（并行，不阻塞下一切片）
 ```
+
+### 3.0 Release 池（合 main 后必跑）
+
+功能合入 `main` 后，**必须**触发一轮 Windows 包发布（可与下一功能切片并行）：
+
+| 项 | 做法 |
+|----|------|
+| 命令 | `.\scripts\publish-release.ps1`（默认 **draft**；正式加 `-Publish`） |
+| just | `just publish-release` |
+| 产物 | `cvau-vX.Y.Z-windows-x86_64.exe` 上传到 GitHub Release |
+| 日志 | `agentdocs/release-logs/publish-*.log` |
+| 并行 | 用 **worktree** 从 `origin/main` 打包；**勿**打断 Profiles 等脏分支 |
+| 召唤 | Project 对协调者：「跑 Release 池」或指派任务 **Release 池** / 本类 worker |
+
+细节与召唤话术：[`windows-release.md`](windows-release.md) § Release 池。纯文档/chore 合入可跳过。
 
 ### 3.1 交付默认（直推 / 自动合 main）
 
@@ -87,7 +104,7 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 6. **P3b（已落地）**：`/logs` 流 + Logs 虚拟表；`GET /rules` 只读 + D3b；Home 迷你曲线（采样时钟）— [`p3b-logs-rules-curve.md`](p3b-logs-rules-curve.md)  
 7. **P3c（已落地）**：代理模式 Global/Rule/Direct；Proxies 选节点；Windows 托盘 stub — [`p3c-mode-proxy-tray.md`](p3c-mode-proxy-tray.md)  
 8. **P3d（已落地）**：真 Windows 托盘（tray-icon + HWND 显隐）；Profiles 本地目录轻量页 — [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)  
-9. **Windows 打包发布（已落地）**：`build-release.ps1` → `dist/`；tag `v*` 草稿 Release 带 exe — [`windows-release.md`](windows-release.md)  
+9. **Windows 打包发布（已落地）**：`build-release.ps1` → `dist/`；**Release 池** `publish-release.ps1` + tag `v*` 草稿 — [`windows-release.md`](windows-release.md)  
 10. **P3e（已落地）**：Proxies delay 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度 — [`p3e-delay-profiles-sysproxy.md`](p3e-delay-profiles-sysproxy.md)  
 11. **P3f（已落地）**：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列 — [`p3f-sysproxy-close-tray.md`](p3f-sysproxy-close-tray.md)  
 12. **P3g（已落地）**：tiny-skia 曲线位图 · 测速进度/并行≤6 · Profiles 定时刷新 — [`p3g-curve-delay-refresh.md`](p3g-curve-delay-refresh.md)  
@@ -106,8 +123,9 @@ crates/
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
-scripts/        # PowerShell 门禁 / 跑壳 / build-release
+scripts/        # PowerShell 门禁 / 跑壳 / build-release / publish-release
 dist/           # （gitignore）release 拷贝 cvau.exe
+agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 ```
 
 - **禁止**把 `clash-verge-rev` 整仓打进本仓。  
@@ -134,6 +152,7 @@ dist/           # （gitignore）release 拷贝 cvau.exe
 - [ ] 未引入整仓 Argus / 完整 Verge fork  
 - [ ] 文档若触及决策，与 D1–D5 一致  
 - [ ] 已 commit；已用本机 `gh` 直推或自动合入 **main**（非 Cursor ManagePullRequest）；CI **ci** 已触发或已绿  
+- [ ] **功能合 main 后**：已触发 **Release 池**（或已另开 Release worker）；见 [`windows-release.md`](windows-release.md)  
 
 ## 7. 交叉链接
 
