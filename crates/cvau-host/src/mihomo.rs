@@ -3,6 +3,8 @@
 //! - `/connections`：连接表 + 累计流量（totals 差分作速率 fallback）
 //! - `/proxies`：代理/策略组列表（失败则 Host 侧 stub）
 //! - `PUT /proxies/{group}`：选节点
+//! - `GET /proxies/{name}/delay`：单节点延迟测速
+//! - `GET /group/{name}/delay`：策略组批量测速
 //! - `/rules`：规则只读列表（失败则 Host 侧 stub）
 //! - `GET|PATCH /configs`：代理模式 rule/global/direct
 //! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
@@ -207,6 +209,104 @@ impl MihomoClient {
             Err(e) => Err(format!("PUT {url}: {e}")),
         }
     }
+
+    /// 默认测速 URL（与 Clash / Verge 常见默认一致）。
+    pub const DEFAULT_DELAY_URL: &'static str = "http://www.gstatic.com/generate_204";
+
+    /// `GET /proxies/{name}/delay?url=&timeout=` — 单节点测速（ms）。
+    ///
+    /// `timeout_ms` 传给 Mihomo；HTTP 客户端超时另加缓冲。
+    pub fn test_proxy_delay(
+        &self,
+        name: &str,
+        test_url: &str,
+        timeout_ms: u32,
+    ) -> Result<u32, String> {
+        let timeout_ms = timeout_ms.clamp(500, 15_000);
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_millis(timeout_ms as u64 + 2_000))
+            .build();
+        let url = format!(
+            "{}/proxies/{}/delay?url={}&timeout={}",
+            self.base,
+            path_encode(name),
+            query_encode(test_url),
+            timeout_ms
+        );
+        let req = self.apply_auth(agent.get(&url));
+        let body = match req.call() {
+            Ok(resp) => resp.into_string().map_err(|e| format!("delay read: {e}"))?,
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                return Err(format!(
+                    "GET delay {name}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ));
+            }
+            Err(e) => return Err(format!("GET delay {name}: {e}")),
+        };
+        let parsed: DelayPayload =
+            serde_json::from_str(&body).map_err(|e| format!("delay json: {e}"))?;
+        if parsed.delay == 0 {
+            Err(format!("delay {name}: timeout/unreachable"))
+        } else {
+            Ok(parsed.delay)
+        }
+    }
+
+    /// `GET /group/{name}/delay?url=&timeout=` — 策略组批量测速。
+    ///
+    /// 返回 `name → delay_ms`；delay=0 视为失败（不入 map）。
+    pub fn test_group_delay(
+        &self,
+        group: &str,
+        test_url: &str,
+        timeout_ms: u32,
+    ) -> Result<HashMap<String, u32>, String> {
+        let timeout_ms = timeout_ms.clamp(500, 15_000);
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_millis(timeout_ms as u64 + 3_000))
+            .build();
+        let url = format!(
+            "{}/group/{}/delay?url={}&timeout={}",
+            self.base,
+            path_encode(group),
+            query_encode(test_url),
+            timeout_ms
+        );
+        let req = self.apply_auth(agent.get(&url));
+        let body = match req.call() {
+            Ok(resp) => resp
+                .into_string()
+                .map_err(|e| format!("group delay read: {e}"))?,
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                return Err(format!(
+                    "GET group delay {group}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ));
+            }
+            Err(e) => return Err(format!("GET group delay {group}: {e}")),
+        };
+        let map: HashMap<String, u32> =
+            serde_json::from_str(&body).map_err(|e| format!("group delay json: {e}"))?;
+        Ok(map.into_iter().filter(|(_, d)| *d > 0).collect())
+    }
+}
+
+/// `GET /proxies/{name}/delay` 响应。
+#[derive(Debug, Clone, Deserialize)]
+struct DelayPayload {
+    #[serde(default)]
+    delay: u32,
 }
 
 /// `GET /configs` 字段子集。
@@ -228,6 +328,11 @@ fn path_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// Query 值百分号编码（测速 URL）。
+fn query_encode(s: &str) -> String {
+    path_encode(s)
 }
 
 /// `GET /rules` 响应（字段子集）。
@@ -430,6 +535,17 @@ mod tests {
     fn path_encode_spaces_and_unicode() {
         assert_eq!(path_encode("Proxy"), "Proxy");
         assert_eq!(path_encode("My Group"), "My%20Group");
+    }
+
+    #[test]
+    fn parse_delay_payload() {
+        let p: DelayPayload = serde_json::from_str(r#"{"delay":88}"#).unwrap();
+        assert_eq!(p.delay, 88);
+    }
+
+    #[test]
+    fn query_encode_url() {
+        assert!(query_encode("http://www.gstatic.com/generate_204").contains("%3A"));
     }
 
     #[test]

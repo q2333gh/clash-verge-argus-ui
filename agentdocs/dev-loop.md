@@ -88,7 +88,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 7. **P3c（已落地）**：代理模式 Global/Rule/Direct；Proxies 选节点；Windows 托盘 stub — [`p3c-mode-proxy-tray.md`](p3c-mode-proxy-tray.md)  
 8. **P3d（已落地）**：真 Windows 托盘（tray-icon + HWND 显隐）；Profiles 本地目录轻量页 — [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)  
 9. **Windows 打包发布（已落地）**：`build-release.ps1` → `dist/`；tag `v*` 草稿 Release 带 exe — [`windows-release.md`](windows-release.md)  
-10. 下一步：关窗到托盘 · Connections 增强 / tiny-skia 曲线纹理 · 订阅更新真接
+10. **P3e（已落地）**：Proxies delay 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度 — [`p3e-delay-profiles-sysproxy.md`](p3e-delay-profiles-sysproxy.md)  
+11. 下一步：关窗到托盘 · 真 sysproxy helper · Connections 增强 / tiny-skia 曲线纹理
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -137,6 +138,7 @@ dist/           # （gitignore）release 拷贝 cvau.exe
 | [../README.md](../README.md) | 仓入口 + 决策表 |
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
 | [windows-release.md](windows-release.md) | Windows 打包与发布 |
+| [p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md) | P3e 测速 / 订阅 / sysproxy |
 | [p2-settings-shell.md](p2-settings-shell.md) | P2 Settings 壳 |
 | [p1-realtime-data.md](p1-realtime-data.md) | P1 Mihomo + Connections |
 | [m1-gpui-shell.md](m1-gpui-shell.md) | M1 GPUI 壳 |

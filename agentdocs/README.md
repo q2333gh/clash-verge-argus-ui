@@ -8,6 +8,7 @@
 |------|------|
 | **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
 | **[windows-release.md](windows-release.md)** | Windows 打包：`build-release.ps1` · tag `v*` · 安装/运行/联 Mihomo · 版本约定 |
+| **[p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md)** | P3e：Proxies 测速 · 订阅真下载 · 系统代理 disabled · 列表密度 |
 | **[p3d-profiles-real-tray.md](p3d-profiles-real-tray.md)** | P3d：真 Windows 托盘 · Profiles 本地目录轻量页 |
 | **[p3c-mode-proxy-tray.md](p3c-mode-proxy-tray.md)** | P3c：代理模式 · 选节点 · Windows 托盘 stub |
 | **[p3b-logs-rules-curve.md](p3b-logs-rules-curve.md)** | P3b：`/logs` · `/rules` 只读 · Home 迷你流量曲线 |

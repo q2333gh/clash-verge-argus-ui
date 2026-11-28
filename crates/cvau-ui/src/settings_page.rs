@@ -293,6 +293,56 @@ impl Desktop {
                             )),
                     ),
             )
+            // —— 系统代理（未接 OS API）——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("系统代理", p))
+                    .child(row_label(
+                        "状态",
+                        "disabled · 未接 WinINET / 系统代理 helper".into(),
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-sysproxy-disabled")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(p.control)
+                                    .border_1()
+                                    .border_color(p.stroke)
+                                    .text_xs()
+                                    .text_color(p.ink_3)
+                                    .child("系统代理开关（不可用）"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.warning)
+                                    .child("Mihomo REST 无 OS 系统代理 API"),
+                            ),
+                    )
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "说明：Clash Verge 的 sysproxy 依赖独立 helper（注册表/WinINET）。\
+                             本仓目前只接 Mihomo external-controller；代理模式请用工具栏 Global/Rule/Direct，\
+                             或在系统设置里手动配置。接上 helper 前此开关保持 disabled。",
+                        ),
+                    ),
+            )
             // —— 关于 ——
             .child(
                 div()
