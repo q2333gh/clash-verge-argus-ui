@@ -17,6 +17,7 @@
 //! P3d：真 Windows 托盘 · Profiles 本地目录轻量页。
 //! P3e：Proxies 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度。
 //! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
+//! P3g：tiny-skia 曲线位图 · 测速进度/并行 · Profiles 定时刷新。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -31,15 +32,17 @@ pub mod tray;
 
 use std::time::Duration;
 
-use charts::SparklineCache;
+use std::sync::Arc;
+
+use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
     open_settings_in_editor, DataSourceKind, Host, ProfileRow, ProxyMode, TickOutcome, UiSnapshot,
     LIVE_TICK, STUB_TICK,
 };
 use gpui::{
-    div, prelude::*, px, App, Application, Bounds, Context, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    div, img, prelude::*, px, App, Application, Bounds, Context, Image, ImageFormat,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
+    Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
@@ -68,6 +71,8 @@ pub struct Desktop {
     pub tray: TrayState,
     /// 本地 Profiles 列表（非 Mihomo API）。
     pub profiles: Vec<ProfileRow>,
+    /// 上一拍测速是否在跑（用于检测完成边沿）。
+    delay_was_running: bool,
 }
 
 impl Desktop {
@@ -92,6 +97,7 @@ impl Desktop {
             status_error: false,
             tray: TrayState::new(),
             profiles,
+            delay_was_running: false,
         }
     }
 
@@ -118,12 +124,17 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Page, "select");
     }
 
-    /// Mihomo delay API / stub 伪延迟；结果写入列表 Delay 列。
+    /// 启动测速（后台；进行中态见 `delay_progress`）。
     pub fn test_proxies_delay(&mut self) {
-        match self.host.test_proxies_delay() {
-            Ok(msg) => {
+        match self.host.start_proxies_delay_test() {
+            Ok(()) => {
                 self.snapshot = self.host.snapshot();
-                self.status = msg.into();
+                let p = self.host.delay_test_progress();
+                self.status = if p.running {
+                    p.label().into()
+                } else {
+                    p.message.into()
+                };
                 self.status_error = false;
             }
             Err(msg) => {
@@ -134,6 +145,34 @@ impl Desktop {
         }
         self.regions.invalidate(RegionKind::TableBody, "delay");
         self.regions.invalidate(RegionKind::Page, "delay");
+    }
+
+    fn poll_delay_progress(&mut self) {
+        let p = self.host.delay_test_progress();
+        if p.running {
+            self.delay_was_running = true;
+            self.status = p.label().into();
+            self.status_error = false;
+            self.regions.invalidate(RegionKind::Page, "delay-progress");
+            return;
+        }
+        if self.delay_was_running {
+            self.delay_was_running = false;
+            self.snapshot = self.host.snapshot();
+            self.status = if p.message.is_empty() {
+                "测速完成".into()
+            } else {
+                p.message.into()
+            };
+            self.status_error = self
+                .snapshot
+                .last_action
+                .as_ref()
+                .map(|a| !a.ok)
+                .unwrap_or(false);
+            self.regions.invalidate(RegionKind::TableBody, "delay");
+            self.regions.invalidate(RegionKind::Page, "delay");
+        }
     }
 
     /// Settings：开关 Windows 系统代理；失败钉状态条错误色。
@@ -223,8 +262,9 @@ impl Desktop {
     pub fn apply_host_tick(&mut self) -> TickOutcome {
         let outcome = self.host.tick();
         self.snapshot = self.host.snapshot();
-        // 采样时钟：仅 sample_seq 变化才重建 sparkline 字符串。
+        // 采样时钟：仅 sample_seq 变化才重建 sparkline / 位图。
         let _ = self.sparkline.sync(&self.snapshot.rate_history);
+        self.poll_delay_progress();
         self.regions.apply_tick(&outcome);
         // 失败 toast 钉在状态条，直到下一次用户操作覆盖。
         if let Some(n) = &self.snapshot.last_action {
@@ -787,8 +827,16 @@ impl Desktop {
             )
     }
 
-    /// Argus 取向迷你曲线：读 `rate_history`；字符串来自采样缓存。
+    /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 位图（采样才重绘 / 可左移）。
     fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
+        let chart_img = self.sparkline.png.as_ref().map(|bytes| {
+            let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
+            img(image)
+                .w(px(CHART_W as f32))
+                .h(px(CHART_H as f32))
+                .into_any_element()
+        });
+
         div()
             .id("home-mini-traffic")
             .p_3()
@@ -812,12 +860,13 @@ impl Desktop {
                             .child("Traffic · 采样曲线"),
                     )
                     .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "seq={} · n={} · rate={} · 帧不重绘 path",
+                        "seq={} · n={} · rate={} · tiny-skia · 帧不重绘",
                         self.sparkline.last_seq,
                         self.snapshot.rate_history.len(),
                         self.snapshot.rate_source.as_str()
                     ))),
             )
+            .when_some(chart_img, |el, img_el| el.child(img_el))
             .child(
                 div()
                     .font_family("Cascadia Mono")
@@ -872,23 +921,32 @@ impl Desktop {
                                 total,
                                 self.snapshot.proxy_mode.as_str()
                             )))
-                            .child(toolbar_btn(
-                                "btn-proxy-delay",
-                                "测速",
-                                p,
-                                cx,
-                                |this, _cx| {
-                                    this.test_proxies_delay();
-                                },
-                            )),
+                            .child({
+                                let delay = self.host.delay_test_progress();
+                                let label = if delay.running {
+                                    format!("测速 {}/{}", delay.done, delay.total.max(1))
+                                } else {
+                                    "测速".into()
+                                };
+                                toolbar_btn("btn-proxy-delay", label, p, cx, |this, _cx| {
+                                    if !this.host.delay_test_running() {
+                                        this.test_proxies_delay();
+                                    }
+                                })
+                            }),
                     ),
             )
-            .child(
+            .child({
+                let delay = self.host.delay_test_progress();
                 div()
                     .text_xs()
-                    .text_color(p.ink_3)
-                    .child("点击行选节点 · 测速 = GET /group|proxies/.../delay · 失败见底栏"),
-            )
+                    .text_color(if delay.running { p.accent } else { p.ink_3 })
+                    .child(if delay.running {
+                        delay.label()
+                    } else {
+                        "点击行选节点 · 测速后台并行（≤6）· GET /group|proxies/.../delay".into()
+                    })
+            })
             .child(proxy_header(p))
             .child(
                 div()

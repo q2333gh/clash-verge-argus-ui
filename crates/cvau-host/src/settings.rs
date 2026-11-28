@@ -37,6 +37,9 @@ pub struct AppSettings {
     /// 是否启用 Windows 系统代理（WinINET）；失败时 UI 状态条报错，不静默。
     #[serde(default)]
     pub system_proxy: bool,
+    /// Profiles 定时刷新订阅间隔（秒）。`0` = 关闭；常见 3600 / 21600 / 86400。
+    #[serde(default)]
+    pub profile_auto_refresh_secs: u64,
 }
 
 fn default_theme() -> String {
@@ -60,6 +63,7 @@ impl Default for AppSettings {
             mihomo_secret: None,
             home_show_cards: false,
             system_proxy: false,
+            profile_auto_refresh_secs: 0,
         }
     }
 }

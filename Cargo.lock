@@ -1343,6 +1343,7 @@ dependencies = [
  "cvau-host",
  "gpui",
  "raw-window-handle",
+ "tiny-skia",
  "tray-icon",
 ]
 
