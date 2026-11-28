@@ -1,0 +1,117 @@
+# DEV / 迭代全自动流程
+
+> Agent 与人类共用：按本文**无脑执行**，勿跳过门禁。  
+> 仓定位：**docs + scaffold**，不是上游 `clash-verge-rev` 完整 fork。
+
+## 0. 前置
+
+| 项 | 要求 |
+|----|------|
+| OS | **Windows**（D2；壳二进制非 Win 会 exit 1） |
+| Rust | stable + `rustfmt` + `clippy`（见根目录 `rust-toolchain.toml`） |
+| 工具 | `cargo`；可选 `just` |
+| 本地路径 | 多为 `X:\code\clash-verge-argus-ui` |
+| 远程 | https://github.com/q2333gh/clash-verge-argus-ui |
+
+```powershell
+cd X:\code\clash-verge-argus-ui
+rustc --version
+cargo --version
+```
+
+## 1. 本地开发一口令
+
+| 目的 | 命令 |
+|------|------|
+| 格式化 | `.\scripts\fmt.ps1` 或 `just fmt` 或 `cargo fmt --all` |
+| 门禁（对齐 CI） | `.\scripts\check.ps1` 或 `just check` |
+| 跑 stub | `.\scripts\run-stub.ps1` 或 `just run` |
+| 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
+| 仅 test | `just test` / `cargo test --workspace` |
+
+**合并前必须**：`.\scripts\check.ps1` 全绿。
+
+## 2. CI 门禁（GitHub Actions）
+
+| Workflow 文件 | 名 | 触发 | Runner | 做什么 |
+|---------------|-----|------|--------|--------|
+| `.github/workflows/ci.yml` | **ci** | `push`/`pull_request` → `main` | `windows-latest` | `fmt --check` → `clippy -D warnings` → `check` → `test` |
+| `.github/workflows/release-draft.yml` | **release-draft** | tag `v*` | `windows-latest` | 创建 Release **草稿**（无产物上传） |
+
+Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续下一项。
+
+## 3. 迭代循环（计划 → 实现 → 检查 → PR）
+
+每一切片严格按序：
+
+```
+① 计划     读 docs/clash-verge-argus-ui-plan.md + 本目录决策/架构稿
+           写清本切片目标、非目标、验收（可贴 issue / 分支说明）
+② 实现     只改本切片；不整仓抄 Argus；依赖/目录约定见 crate LAYOUT
+③ 检查     .\scripts\check.ps1（失败则修到绿）
+④ 集成     commit → push → 等 CI ci 通过
+           需要 review 时开 PR；否则可按维护者约定直推 main
+```
+
+### 3.1 建议分支命名
+
+`feat/<short>` · `fix/<short>` · `docs/<short>` · `chore/<short>`
+
+### 3.2 Commit 约定
+
+- 中文或英文均可；一句说清「做什么」
+- 示例：`feat(host): UiSnapshot placeholder` · `ci: add windows gates` · `docs: lock D1-D5`
+
+### 3.3 切片优先级（摘自计划）
+
+1. 阶段 0 契约冻结 → `internal`/`agentdocs` 契约稿  
+2. 阶段 1 `UiSnapshot` 真接 Mihomo（现 stub）  
+3. **M1**：GPUI Shell + Nav + 一类实时（流量或代理表）+ Argus theme token  
+
+## 4. Crate / 目录约定（勿乱扩）
+
+```
+crates/
+  cvau-shell/   # bin：Windows 壳入口（现 stub，无真 GPUI 窗）
+  cvau-host/    # lib：UiSnapshot / Mihomo 宿主
+  cvau-ui/      # lib：nav / theme 占位；后续 regions/tables/charts
+vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
+docs/           # 用户可读计划
+agentdocs/      # agent 执行与分析原稿
+scripts/        # PowerShell 门禁 / 跑 stub
+```
+
+- **禁止**把 `clash-verge-rev` 整仓打进本仓。  
+- **禁止**未评估许可/维护成本就 vendoring 整份 Argus。  
+- GPUI 引入方式：workspace 依赖声明或 `vendor/` + 文档说明（见计划风险表）。
+
+## 5. 已锁定决策（实现时不得回退）
+
+| ID | 决定 |
+|----|------|
+| **D1a** | 上游 `clash-verge-rev` **≥2.6.0** 为实施基线 |
+| **D2** | **Windows only** + **Argus GPUI 全套**；否决「模式先行留 Tauri WebView」 |
+| **D3b** | **外置编辑器**为主；小场景可辅 GPUI 简易编辑 |
+| **D4c** | **混合 Home**：默认概况带，高级可恢复卡片 |
+| **D5** | 沿用 **Argus** `token`/`theme.json`；**废弃 `css_injection`** |
+| **WebView** | 过渡/可废弃，非 UI 真源 |
+
+详情：[`docs/clash-verge-argus-ui-plan.md`](../docs/clash-verge-argus-ui-plan.md) §6 · 索引见 [`README.md`](README.md)。
+
+## 6. Agent 检查清单（每轮结束前勾）
+
+- [ ] 改动范围与本切片目标一致  
+- [ ] `.\scripts\check.ps1` 通过  
+- [ ] 未引入整仓 Argus / 完整 Verge fork  
+- [ ] 文档若触及决策，与 D1–D5 一致  
+- [ ] 已 commit；需要时已 push；CI **ci** 已触发或已绿  
+
+## 7. 交叉链接
+
+| 文档 | 用途 |
+|------|------|
+| [README.md](README.md) | agentdocs 索引 |
+| [../README.md](../README.md) | 仓入口 + 决策表 |
+| [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
+| [argus-ui-system.md](argus-ui-system.md) | Argus UI 体系分析 |
+| [clash-verge-ui-map.md](clash-verge-ui-map.md) | Verge UI 映射 |

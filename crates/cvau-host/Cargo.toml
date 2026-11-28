@@ -1,0 +1,10 @@
+[package]
+name = "cvau-host"
+description = "Clash Verge × Argus UI — Rust 宿主：UiSnapshot / Mihomo 客户端骨架（脚手架）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

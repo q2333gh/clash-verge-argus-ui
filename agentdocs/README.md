@@ -1,12 +1,37 @@
-# Agent 分析原稿索引
+# Agent 文档索引
 
-本目录是 Project 阶段由 agent **只读分析**产出的原稿，供后续实施（契约冻结、GPUI Shell、列表/曲线等）引用。**不是**最终产品文档。
+本目录供 **agent 无脑执行** 与 **只读分析原稿** 共用。产品计划在 [`docs/`](../docs/clash-verge-argus-ui-plan.md)。
+
+## 必读（执行）
 
 | 文档 | 内容 |
 |------|------|
-| [argus-ui-system.md](argus-ui-system.md) | Argus（GPUI）UI/UX 与高性能界面体系：架构、Region、表格/曲线、主题、动效、可迁移决策 |
-| [clash-verge-ui-map.md](clash-verge-ui-map.md) | Clash Verge Rev UI 层映射：栈、路由、状态/IPC、主题、耦合点与重做切面 |
+| **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→PR）、crate 约定、决策表 |
 
-相关计划见仓库根目录旁的 [`docs/clash-verge-argus-ui-plan.md`](../docs/clash-verge-argus-ui-plan.md)。
+一口令：`.\scripts\check.ps1`（或 `just check`）。
 
-约束回顾：分析当时未改业务代码、未开实现 PR。
+## 分析原稿（只读参考）
+
+| 文档 | 内容 |
+|------|------|
+| [argus-ui-system.md](argus-ui-system.md) | Argus（GPUI）UI/UX 与高性能界面体系 |
+| [clash-verge-ui-map.md](clash-verge-ui-map.md) | Clash Verge Rev UI 层映射 |
+
+## 已锁定决策（摘要）
+
+| ID | 决定 |
+|----|------|
+| **D1a** | 上游 ≥2.6.0 |
+| **D2** | Win-only + Argus GPUI |
+| **D3b** | 外置编辑器为主 |
+| **D4c** | 混合 Home |
+| **D5** | Argus 主题；废弃 css_injection |
+
+完整表与阶段见 [`docs/clash-verge-argus-ui-plan.md`](../docs/clash-verge-argus-ui-plan.md)。仓根 [`README.md`](../README.md) 同步同一决策。
+
+## CI
+
+- Workflow **`ci`**：Windows 上 fmt / clippy / check / test  
+- Workflow **`release-draft`**：`v*` tag → Release 草稿骨架  
+
+详见 [dev-loop.md §2](dev-loop.md)。

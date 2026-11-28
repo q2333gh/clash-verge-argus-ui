@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cvau-shell",
+    "crates/cvau-host",
+    "crates/cvau-ui",
+]
+default-members = ["crates/cvau-shell"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/q2333gh/clash-verge-argus-ui"
+rust-version = "1.80"
+
+[workspace.dependencies]
+# 内部 crate
+cvau-host = { path = "crates/cvau-host" }
+cvau-ui = { path = "crates/cvau-ui" }
+
+# 后续引入 Argus / vendored GPUI 时在此声明；当前脚手架不依赖，避免整仓抄源码。
+# gpui = { path = "vendor/gpui-pre" }  # 参考 q2333gh/Argus
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

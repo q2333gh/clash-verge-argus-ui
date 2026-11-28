@@ -1,0 +1,16 @@
+[package]
+name = "cvau-shell"
+description = "Clash Verge × Argus UI — Windows GPUI 壳入口（脚手架 stub）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "cvau"
+path = "src/main.rs"
+
+[dependencies]
+cvau-host.workspace = true
+cvau-ui.workspace = true

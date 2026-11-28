@@ -1,8 +1,9 @@
 # Clash Verge Rev × Argus：UI 层重做可执行计划
 
 > 依据：`agentdocs/argus-ui-system.md`、`agentdocs/clash-verge-ui-map.md`  
-> 交付：用户可读计划（本文）。**不改业务代码、不开 PR。**  
-> 实施基线：上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0（D1）· UI 真源：`q2333gh/Argus` / `Ray-lea/Argus`（GPUI）· 历史对照：fork `q2333gh/clash-verge-rev` 2.3.1
+> 交付：用户可读计划（本文）。脚手架与迭代流程见仓根 [`README.md`](../README.md)、[`agentdocs/dev-loop.md`](../agentdocs/dev-loop.md)。  
+> 实施基线：上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0（**D1a**）· UI 真源：`q2333gh/Argus` / `Ray-lea/Argus`（GPUI）· 历史对照：fork `q2333gh/clash-verge-rev` 2.3.1  
+> 仓定位：**docs + scaffold**（`crates/cvau-*`），不是上游完整 fork。
 
 ---
 
@@ -15,9 +16,9 @@
 | ID | 决定 |
 |----|------|
 | **平台 / D2** | **Windows only** + **Argus GPUI 全套**（原 C / 接近 B）；否决「模式先行留 Tauri WebView」 |
-| **D1** | **(a)** 上游 `clash-verge-rev` ≥2.6.0 为实施基线 |
-| **D3** | **(b)** 外置编辑器为主（系统默认编辑器 + 监视写回；小场景可辅以 GPUI 简易编辑） |
-| **D4** | **(c)** 混合 Home：默认概况带，高级可恢复卡片 |
+| **D1a** | 上游 `clash-verge-rev` ≥2.6.0 为实施基线 |
+| **D3b** | 外置编辑器为主（系统默认编辑器 + 监视写回；小场景可辅以 GPUI 简易编辑） |
+| **D4c** | 混合 Home：默认概况带，高级可恢复卡片 |
 | **D5** | 沿用 **Argus 主题**（`token` / `theme.json` 体系）；**废弃 `css_injection`**，不另起 Verge 主题 |
 | **WebView** | **过渡 / 可废弃**；不作为 UI 真源 |
 
@@ -238,9 +239,9 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 **D3=E2 为主** 
 | ID | 选项 | 决定 |
 |----|------|------|
 | **平台 / D2** | Win-only + Argus GPUI 全套 | **已锁定**；否决「模式先行留 Tauri WebView」 |
-| **D1** | 产品基线仓 | **(a)** 上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0 为实施基线 |
-| **D3** | 配置/YAML 编辑器 | **(b)** 外置编辑器为主（E2）；小场景可辅 E3；不长期依赖 Monaco/WebView 编辑岛 |
-| **D4** | Home 信息架构 | **(c)** 混合：默认概况带，高级可恢复卡片 |
+| **D1a** | 产品基线仓 | 上游 `clash-verge-rev/clash-verge-rev` ≥2.6.0 为实施基线 |
+| **D3b** | 配置/YAML 编辑器 | 外置编辑器为主（E2）；小场景可辅 E3；不长期依赖 Monaco/WebView 编辑岛 |
+| **D4c** | Home 信息架构 | 混合：默认概况带，高级可恢复卡片 |
 | **D5** | 主题扩展 | 沿用 **Argus** `token` / `theme.json` 体系；**废弃 `css_injection`**；不另起 Verge 主题 |
 | **WebView** | 旧前端命运 | **过渡 / 可废弃**；不作为 UI 真源 |
 
@@ -259,18 +260,22 @@ Profile CRUD、订阅更新可先做；深度 YAML/DNS/PAC 按 **D3=E2 为主** 
 
 | 文档 | 路径 |
 |------|------|
-| Argus UI 体系分析 | `agentdocs/argus-ui-system.md` |
-| Clash Verge UI 映射 | `agentdocs/clash-verge-ui-map.md` |
-| Argus 前端关键 | `src-gpui/src/frontend.rs` · `regions.rs` · `tables/` · `charts/` · `theme.rs` · `motion.rs` |
-| Argus 文档 | `docs/architecture/frontend.md` · `docs/design/README.md` · `docs/development/performance.md` |
-| Verge 契约入口（冻结用） | `services/cmds.ts` · `api.ts` · `app-data-provider.tsx` · `src-tauri/src/cmd/` |
+| DEV / 迭代全自动 | [gentdocs/dev-loop.md](../agentdocs/dev-loop.md) |
+| Agent 文档索引 | [gentdocs/README.md](../agentdocs/README.md) |
+| Argus UI 体系分析 | [gentdocs/argus-ui-system.md](../agentdocs/argus-ui-system.md) |
+| Clash Verge UI 映射 | [gentdocs/clash-verge-ui-map.md](../agentdocs/clash-verge-ui-map.md) |
+| 仓根 / 脚手架 | [README.md](../README.md) · crates/cvau-* |
+| Argus 前端入口（外仓） | src-gpui/src/frontend.rs · 
+egions.rs · 	ables/ · charts/ · 	heme.rs · motion.rs |
+| Argus 文档（外仓） | docs/architecture/frontend.md · docs/design/README.md · docs/development/performance.md |
+| Verge 契约入口（冻结用，外仓） | services/cmds.ts · pi.ts · pp-data-provider.tsx · src-tauri/src/cmd/ |
 
 ---
 
-## 8. 下一步（决策已齐 · 可实施）
+## 8. 下一步（决策已齐 · 脚手架已立）
 
-1. 以 **上游 ≥2.6.0** 做阶段 0 契约冻结 + 阶段 1 `UiSnapshot` 骨架。  
-2. 实施 **M1：Windows GPUI 壳 + 导航 + 流量或代理列表**（Theme 走 Argus token）。  
-3. 按锁定项排期：Home 混合（D4）→ 外置编辑器（D3）→ 废弃 `css_injection` / WebView。  
-
-**本文不修改业务代码、不创建 PR。**
+1. 以 **上游 ≥2.6.0** 做阶段 0 契约冻结 + 阶段 1 将 cvau-host::UiSnapshot 接到真 Mihomo。  
+2. 实施 **M1：Windows GPUI 壳 + 导航 + 流量或代理列表**（Theme 走 Argus token；在 cvau-shell / cvau-ui 引入 GPUI）。  
+3. 按锁定项排期：Home 混合（**D4c**）→ 外置编辑器（**D3b**）→ 废弃 css_injection / WebView。  
+4. 日常迭代按 [gentdocs/dev-loop.md](../agentdocs/dev-loop.md) 执行；CI workflow：**ci**、**
+elease-draft**。
