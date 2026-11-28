@@ -34,6 +34,9 @@ pub struct AppSettings {
     /// D4c：Home 是否显示简单卡片区（默认关 = 仅概况数字 + 主工作区）。
     #[serde(default)]
     pub home_show_cards: bool,
+    /// 是否启用 Windows 系统代理（WinINET）；失败时 UI 状态条报错，不静默。
+    #[serde(default)]
+    pub system_proxy: bool,
 }
 
 fn default_theme() -> String {
@@ -56,6 +59,7 @@ impl Default for AppSettings {
             mihomo_url: default_mihomo_url(),
             mihomo_secret: None,
             home_show_cards: false,
+            system_proxy: false,
         }
     }
 }

@@ -11,7 +11,7 @@
 //!
 //! 1. GPUI 0.2.2 Windows 上 `App::hide()` 为空实现；不能靠平台 hide。
 //! 2. 真隐藏依赖启动时抓到的 **Win32 HWND** + `user32!ShowWindow`；无 HWND 时仅改状态字。
-//! 3. **未**拦截标题栏关闭：关窗仍销毁窗口，不是「关到托盘」。
+//! 3. 标题栏关闭由 `Window::on_window_should_close` 拦截 → 隐藏到托盘（不销毁）。
 //! 4. 菜单/点击事件在 UI tick 里 `try_recv` 泵送，最坏延迟约一个 tick（未接 winit EventLoopProxy）。
 //! 5. `--headless` / 单元测试 **不**创建系统图标。
 //! 6. 图标为程序生成的 16×16 RGBA 色块，非品牌 ICO。

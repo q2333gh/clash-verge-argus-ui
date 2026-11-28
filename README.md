@@ -109,5 +109,5 @@ dist/               # （gitignore）release 拷贝：cvau.exe
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3d** 已合入；**Windows 打包/发布**（`build-release.ps1` + tag 产物）已接线。下一步：关窗到托盘 · Connections 增强 · tiny-skia 曲线 · 订阅更新真接。  
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3f** 已合入；**Windows 打包/发布**（`build-release.ps1` + tag 产物）已接线。下一步：tiny-skia 曲线纹理 · 测速进度/并行限流 · 订阅自动刷新。  
 Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。

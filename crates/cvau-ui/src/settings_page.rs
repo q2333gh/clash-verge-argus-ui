@@ -293,7 +293,7 @@ impl Desktop {
                             )),
                     ),
             )
-            // —— 系统代理（未接 OS API）——
+            // —— 系统代理（WinINET）——
             .child(
                 div()
                     .flex()
@@ -307,7 +307,11 @@ impl Desktop {
                     .child(section_title("系统代理", p))
                     .child(row_label(
                         "状态",
-                        "disabled · 未接 WinINET / 系统代理 helper".into(),
+                        if self.snapshot.system_proxy {
+                            "ON · WinINET ProxyEnable".into()
+                        } else {
+                            "OFF".into()
+                        },
                         p,
                     ))
                     .child(
@@ -315,31 +319,40 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-sysproxy-toggle",
+                                if self.snapshot.system_proxy {
+                                    "关闭系统代理"
+                                } else {
+                                    "启用系统代理"
+                                },
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.toggle_system_proxy(true);
+                                },
+                            ))
                             .child(
                                 div()
-                                    .id("btn-sysproxy-disabled")
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(p.control)
-                                    .border_1()
-                                    .border_color(p.stroke)
                                     .text_xs()
-                                    .text_color(p.ink_3)
-                                    .child("系统代理开关（不可用）"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.warning)
-                                    .child("Mihomo REST 无 OS 系统代理 API"),
+                                    .text_color(if self.snapshot.system_proxy {
+                                        p.accent
+                                    } else {
+                                        p.ink_3
+                                    })
+                                    .child(if self.snapshot.system_proxy {
+                                        "已写入 HKCU Internet Settings + 通知刷新"
+                                    } else {
+                                        "点击启用 → 127.0.0.1:mixed-port（失败则状态条报错）"
+                                    }),
                             ),
                     )
                     .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "说明：Clash Verge 的 sysproxy 依赖独立 helper（注册表/WinINET）。\
-                             本仓目前只接 Mihomo external-controller；代理模式请用工具栏 Global/Rule/Direct，\
-                             或在系统设置里手动配置。接上 helper 前此开关保持 disabled。",
+                            "最小 WinINET helper：写注册表 ProxyEnable/ProxyServer/ProxyOverride，\
+                             再 InternetSetOption 刷新。端口取自 Mihomo mixed-port/port（stub 默认 7890）。\
+                             不含 PAC / RAS / TUN。代理模式仍用工具栏 Global/Rule/Direct。",
                         ),
                     ),
             )
