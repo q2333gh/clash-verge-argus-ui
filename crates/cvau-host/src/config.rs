@@ -1,6 +1,10 @@
 //! 宿主数据源配置：真 Mihomo / stub / auto（探活失败则清晰 fallback）。
+//!
+//! 合并优先级见 [`crate::settings`] 模块文档与 [`HostConfig::resolve`]。
 
 use std::env;
+
+use crate::settings::{self, AppSettings};
 
 /// 用户选择的数据源模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,6 +60,26 @@ impl ActiveSource {
     }
 }
 
+/// 某字段的最终取值来源（Settings UI「关于 / 生效说明」用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigLayer {
+    Default,
+    SettingsFile,
+    Env,
+    Cli,
+}
+
+impl ConfigLayer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::SettingsFile => "settings.json",
+            Self::Env => "env",
+            Self::Cli => "cli",
+        }
+    }
+}
+
 /// `Host` 启动配置。
 #[derive(Debug, Clone)]
 pub struct HostConfig {
@@ -63,11 +87,18 @@ pub struct HostConfig {
     /// 例如 `http://127.0.0.1:9090`
     pub mihomo_url: String,
     pub mihomo_secret: Option<String>,
+    /// 外观 theme 字符串（与 `AppSettings.theme` 一致）；UI 解析为 ThemeMode。
+    pub theme: String,
+    /// 合并后各字段来源（诊断）。
+    pub layer_source: ConfigLayer,
+    pub layer_url: ConfigLayer,
+    pub layer_secret: ConfigLayer,
+    pub layer_theme: ConfigLayer,
 }
 
 impl Default for HostConfig {
     fn default() -> Self {
-        Self::from_env()
+        Self::resolve(None)
     }
 }
 
@@ -77,34 +108,128 @@ impl HostConfig {
             source: DataSourceKind::Stub,
             mihomo_url: "http://127.0.0.1:9090".into(),
             mihomo_secret: None,
+            theme: "dark".into(),
+            layer_source: ConfigLayer::Default,
+            layer_url: ConfigLayer::Default,
+            layer_secret: ConfigLayer::Default,
+            layer_theme: ConfigLayer::Default,
         }
     }
 
+    /// 仅环境变量（不含 settings.json）——兼容旧调用；新代码请用 [`Self::resolve`]。
+    ///
     /// 环境变量：
     /// - `CVAU_DATA_SOURCE` = `auto` | `mihomo` | `stub`
     /// - `CVAU_MIHOMO_URL`（或 `MIHOMO_API`）默认 `http://127.0.0.1:9090`
     /// - `CVAU_MIHOMO_SECRET`（或 `MIHOMO_SECRET`）
+    /// - `CVAU_THEME` = `light` | `dark` | `system`
     pub fn from_env() -> Self {
-        let source = env::var("CVAU_DATA_SOURCE")
+        Self::resolve(None)
+    }
+
+    /// 完整合并：默认 ← settings.json ← env ←（可选）CLI args。
+    pub fn resolve(cli_args: Option<&[String]>) -> Self {
+        let file = settings::load_settings();
+        Self::resolve_with_settings(&file, cli_args)
+    }
+
+    /// `file_present`：磁盘上是否已有 `settings.json`（缺文件时 `file` 仅为默认，层仍记 Default）。
+    pub fn resolve_with_settings(file: &AppSettings, cli_args: Option<&[String]>) -> Self {
+        Self::resolve_with_settings_ex(file, settings::settings_path().exists(), cli_args)
+    }
+
+    pub fn resolve_with_settings_ex(
+        file: &AppSettings,
+        file_present: bool,
+        cli_args: Option<&[String]>,
+    ) -> Self {
+        let mut cfg = Self::stub_only();
+        cfg.source = DataSourceKind::Auto;
+        cfg.theme = "dark".into();
+
+        // 3) settings.json
+        let mut layer_source = ConfigLayer::Default;
+        let mut layer_url = ConfigLayer::Default;
+        let mut layer_secret = ConfigLayer::Default;
+        let mut layer_theme = ConfigLayer::Default;
+
+        if file_present {
+            cfg.source = file.data_source_kind();
+            cfg.mihomo_url = file.mihomo_url.clone();
+            cfg.mihomo_secret = file.mihomo_secret.clone();
+            cfg.theme = file.theme.clone();
+            layer_source = ConfigLayer::SettingsFile;
+            layer_url = ConfigLayer::SettingsFile;
+            layer_secret = if file.mihomo_secret.is_some() {
+                ConfigLayer::SettingsFile
+            } else {
+                ConfigLayer::Default
+            };
+            layer_theme = ConfigLayer::SettingsFile;
+        }
+
+        // 2) env
+        if let Some(v) = env::var("CVAU_DATA_SOURCE")
             .ok()
             .as_deref()
             .and_then(DataSourceKind::parse)
-            .unwrap_or_default();
-        let mihomo_url = env::var("CVAU_MIHOMO_URL")
-            .or_else(|_| env::var("MIHOMO_API"))
-            .unwrap_or_else(|_| "http://127.0.0.1:9090".into());
-        let mihomo_secret = env::var("CVAU_MIHOMO_SECRET")
-            .or_else(|_| env::var("MIHOMO_SECRET"))
-            .ok()
-            .filter(|s| !s.is_empty());
-        Self {
-            source,
-            mihomo_url,
-            mihomo_secret,
+        {
+            cfg.source = v;
+            layer_source = ConfigLayer::Env;
         }
+        if let Ok(v) = env::var("CVAU_MIHOMO_URL").or_else(|_| env::var("MIHOMO_API")) {
+            if !v.is_empty() {
+                cfg.mihomo_url = v;
+                layer_url = ConfigLayer::Env;
+            }
+        }
+        if let Ok(v) = env::var("CVAU_MIHOMO_SECRET").or_else(|_| env::var("MIHOMO_SECRET")) {
+            if v.is_empty() {
+                cfg.mihomo_secret = None;
+            } else {
+                cfg.mihomo_secret = Some(v);
+            }
+            layer_secret = ConfigLayer::Env;
+        }
+        if let Ok(v) = env::var("CVAU_THEME") {
+            let t = v.trim().to_ascii_lowercase();
+            if matches!(t.as_str(), "light" | "dark" | "system") {
+                cfg.theme = t;
+                layer_theme = ConfigLayer::Env;
+            }
+        }
+
+        // 1) CLI
+        if let Some(args) = cli_args {
+            let before = (
+                cfg.source,
+                cfg.mihomo_url.clone(),
+                cfg.mihomo_secret.clone(),
+                cfg.theme.clone(),
+            );
+            cfg.apply_args(args.iter().map(String::as_str));
+            if cfg.source != before.0 {
+                layer_source = ConfigLayer::Cli;
+            }
+            if cfg.mihomo_url != before.1 {
+                layer_url = ConfigLayer::Cli;
+            }
+            if cfg.mihomo_secret != before.2 {
+                layer_secret = ConfigLayer::Cli;
+            }
+            if cfg.theme != before.3 {
+                layer_theme = ConfigLayer::Cli;
+            }
+        }
+
+        cfg.layer_source = layer_source;
+        cfg.layer_url = layer_url;
+        cfg.layer_secret = layer_secret;
+        cfg.layer_theme = layer_theme;
+        cfg
     }
 
-    /// 叠加 CLI：`--data-source` / `--mihomo-url` / `--mihomo-secret` / `--stub`。
+    /// 叠加 CLI：`--data-source` / `--mihomo-url` / `--mihomo-secret` / `--stub` / `--theme`。
     pub fn apply_args<'a>(&mut self, args: impl IntoIterator<Item = &'a str>) {
         let args: Vec<&str> = args.into_iter().collect();
         let mut i = 0;
@@ -138,8 +263,29 @@ impl HostConfig {
                         i += 1;
                     }
                 }
+                "--theme" => {
+                    if let Some(v) = args.get(i + 1) {
+                        let t = v.trim().to_ascii_lowercase();
+                        if matches!(t.as_str(), "light" | "dark" | "system") {
+                            self.theme = t;
+                        }
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
                 _ => i += 1,
             }
+        }
+    }
+
+    /// 从当前 HostConfig 抽出可落盘的 AppSettings（不含 CLI/env 覆盖意图——UI 应用层写入）。
+    pub fn to_app_settings(&self) -> AppSettings {
+        AppSettings {
+            theme: self.theme.clone(),
+            data_source: self.source.as_str().to_string(),
+            mihomo_url: self.mihomo_url.clone(),
+            mihomo_secret: self.mihomo_secret.clone(),
         }
     }
 }
@@ -166,9 +312,47 @@ mod tests {
             "http://127.0.0.1:9097",
             "--mihomo-secret",
             "s3cret",
+            "--theme",
+            "light",
         ]);
         assert_eq!(c.source, DataSourceKind::Auto);
         assert_eq!(c.mihomo_url, "http://127.0.0.1:9097");
         assert_eq!(c.mihomo_secret.as_deref(), Some("s3cret"));
+        assert_eq!(c.theme, "light");
+    }
+
+    #[test]
+    fn resolve_with_settings_then_cli() {
+        let file = AppSettings {
+            theme: "system".into(),
+            data_source: "stub".into(),
+            mihomo_url: "http://127.0.0.1:1".into(),
+            mihomo_secret: Some("from-file".into()),
+        };
+        let args = vec![
+            "cvau".into(),
+            "--data-source".into(),
+            "mihomo".into(),
+            "--mihomo-url".into(),
+            "http://127.0.0.1:9090".into(),
+        ];
+        let cfg = HostConfig::resolve_with_settings_ex(&file, true, Some(&args));
+        assert_eq!(cfg.source, DataSourceKind::Mihomo);
+        assert_eq!(cfg.layer_source, ConfigLayer::Cli);
+        assert_eq!(cfg.mihomo_url, "http://127.0.0.1:9090");
+        assert_eq!(cfg.layer_url, ConfigLayer::Cli);
+        assert_eq!(cfg.mihomo_secret.as_deref(), Some("from-file"));
+        assert_eq!(cfg.layer_secret, ConfigLayer::SettingsFile);
+        assert_eq!(cfg.theme, "system");
+        assert_eq!(cfg.layer_theme, ConfigLayer::SettingsFile);
+    }
+
+    #[test]
+    fn resolve_without_file_keeps_default_layers() {
+        let file = AppSettings::default();
+        let cfg = HostConfig::resolve_with_settings_ex(&file, false, None);
+        assert_eq!(cfg.source, DataSourceKind::Auto);
+        assert_eq!(cfg.layer_source, ConfigLayer::Default);
+        assert_eq!(cfg.layer_theme, ConfigLayer::Default);
     }
 }

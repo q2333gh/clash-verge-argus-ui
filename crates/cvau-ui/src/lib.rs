@@ -1,18 +1,21 @@
-//! GPUI UI 层：导航、主题 token、区域失效、代理/连接虚拟表。
+//! GPUI UI 层：导航、主题 token、区域失效、代理/连接虚拟表、Settings 壳。
 //!
 //! 目录约定（对齐 Argus，不抄业务）：
 //! - `nav` — 侧栏页面枚举
 //! - `theme` — Argus `token` / `theme.json`（D5）
 //! - `regions` — 按因失效账本
 //! - `tables` — 虚拟表窗口 / 行缓存键
+//! - `settings_page` — P2 Settings 分组壳（D3b 外置编辑）
 //!
 //! 真源参考：`q2333gh/Argus` 的 `src-gpui/`（本仓不整仓 vendoring）。
 //! P1：侧栏与概况带读同一 `UiSnapshot` 流量字段；Connections 虚拟表。
+//! P2：Settings 持久化 + 分组壳。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod nav;
 pub mod regions;
+mod settings_page;
 pub mod tables;
 pub mod theme;
 
@@ -45,9 +48,10 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(host: Host) -> Self {
         let snapshot = host.snapshot();
+        let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Dark);
         Self {
             page: Page::Home,
-            theme: ThemeMode::Dark,
+            theme,
             snapshot,
             host,
             regions: RegionLedger::new(),
@@ -233,9 +237,22 @@ impl Desktop {
             )
             .child(
                 div()
+                    .id("btn-toolbar-theme")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
                     .text_xs()
                     .text_color(p.ink_2)
-                    .child(format!("theme={:?} · D5 Argus tokens", self.theme)),
+                    .hover(|el| el.bg(p.hover).text_color(p.ink))
+                    .child(format!("theme={:?} · click · D5", self.theme))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.cycle_theme(true);
+                            cx.notify();
+                        }),
+                    ),
             )
     }
 
@@ -361,10 +378,7 @@ impl Desktop {
                 Page::Home => self.render_home(p).into_any_element(),
                 Page::Proxies => self.render_proxies(p, cx).into_any_element(),
                 Page::Connections => self.render_connections(p, cx).into_any_element(),
-                Page::Settings => {
-                    placeholder_page("Settings", "占位页 · 无编辑器（D3b 外置编辑器）", p)
-                        .into_any_element()
-                }
+                Page::Settings => self.render_settings(p, cx).into_any_element(),
                 other => placeholder_page(other.label(), "未在侧栏暴露", p).into_any_element(),
             })
     }
@@ -796,5 +810,16 @@ mod tests {
         assert_eq!(d.snapshot.configured_source, DataSourceKind::Stub);
         d.cycle_data_source();
         assert_eq!(d.snapshot.configured_source, DataSourceKind::Auto);
+    }
+
+    #[test]
+    fn settings_page_theme_cycles() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.navigate(Page::Settings);
+        let before = d.theme;
+        d.cycle_theme(false);
+        assert_ne!(d.theme, before);
+        assert_eq!(d.host.config().theme, d.theme.as_str());
     }
 }

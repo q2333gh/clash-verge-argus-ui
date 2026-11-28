@@ -80,7 +80,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 1. 阶段 0 契约冻结 → `internal`/`agentdocs` 契约稿  
 2. **M1（已落地）**：GPUI Shell + Nav + stub 流量/代理虚拟表 + Argus theme token — [`m1-gpui-shell.md`](m1-gpui-shell.md)  
 3. **P1（已落地）**：真 Mihomo `/connections` + fallback/stub 可切换；Connections 虚拟表；侧栏与概况带同源 — [`p1-realtime-data.md`](p1-realtime-data.md)  
-4. 下一步：Logs / 代理真源 / 流量曲线 / Home 高级卡片（D4）
+4. **P2（已落地）**：Settings 分组壳 + `settings.json` 持久化 + D3b 外置编辑 — [`p2-settings-shell.md`](p2-settings-shell.md)  
+5. 下一步：Logs / 代理真源 / 流量曲线 / Home 高级卡片（D4） / Profiles
 
 ## 4. Crate / 目录约定（勿乱扩）
 
@@ -88,7 +89,7 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 crates/
   cvau-shell/   # bin：Windows GPUI 壳（--headless / --mihomo-url / --stub）
   cvau-host/    # lib：UiSnapshot / MihomoClient / Host::tick（auto|mihomo|stub）
-  cvau-ui/      # lib：Desktop / nav / theme / regions / tables（proxies+connections）
+  cvau-ui/      # lib：Desktop / nav / theme / regions / tables / settings_page
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
@@ -127,6 +128,7 @@ scripts/        # PowerShell 门禁 / 跑壳
 | [README.md](README.md) | agentdocs 索引 |
 | [../README.md](../README.md) | 仓入口 + 决策表 |
 | [../docs/clash-verge-argus-ui-plan.md](../docs/clash-verge-argus-ui-plan.md) | 可执行计划 |
+| [p2-settings-shell.md](p2-settings-shell.md) | P2 Settings 壳 |
 | [p1-realtime-data.md](p1-realtime-data.md) | P1 Mihomo + Connections |
 | [m1-gpui-shell.md](m1-gpui-shell.md) | M1 GPUI 壳 |
 | [argus-ui-system.md](argus-ui-system.md) | Argus UI 体系分析 |
