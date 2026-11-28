@@ -85,8 +85,14 @@ Write-ReleaseLog "staged $namedExe ($len bytes)" $LogFile
 
 # Prefer gh release create --target（远端建 tag）；git push 不通时仍可用
 Invoke-WithRetry -Label "gh release $Tag" -LogFile $LogFile -Retries $MaxRetries -Action {
-    gh release view $Tag 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    # gh view 在无 release 时写 stderr；勿让 Stop 把「不存在」当成致命异常
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    gh release view $Tag 1>$null 2>$null
+    $releaseExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+
+    if ($releaseExists) {
         Write-ReleaseLog "release $Tag exists — upload asset (clobber)" $LogFile
         gh release upload $Tag $namedExe --clobber
         if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
@@ -111,12 +117,13 @@ Windows-only Argus/GPUI Clash Verge remake（本机 Release 池发布）。
     $notesFile = Join-Path $env:TEMP "cvau-release-notes-$Tag.md"
     Set-Content -Path $notesFile -Value $notes -Encoding utf8
 
+    Write-ReleaseLog "creating draft/release $Tag target=$headShort" $LogFile
     if ($draft) {
         gh release create $Tag $namedExe --draft --title $Tag --target $head --notes-file $notesFile
     } else {
         gh release create $Tag $namedExe --title $Tag --target $head --notes-file $notesFile
     }
-    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed exit=$LASTEXITCODE" }
 }
 
 $url = "https://github.com/q2333gh/clash-verge-argus-ui/releases/tag/$Tag"
