@@ -73,6 +73,9 @@ impl RegionLedger {
         if outcome.traffic_changed {
             self.invalidate(RegionKind::Vitals, "traffic");
         }
+        if outcome.mode_changed {
+            self.invalidate(RegionKind::Toolbar, "mode");
+        }
         if outcome.proxy_values_changed
             || outcome.connections_values_changed
             || outcome.logs_changed
@@ -108,6 +111,7 @@ mod tests {
             connections_structure_changed: false,
             logs_changed: false,
             rules_changed: false,
+            mode_changed: false,
         });
         assert!(ledger.count(RegionKind::Vitals) >= 1);
         assert!(ledger.count(RegionKind::TableBody) >= 1);
@@ -126,6 +130,7 @@ mod tests {
             connections_structure_changed: true,
             logs_changed: false,
             rules_changed: false,
+            mode_changed: false,
         });
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert!(ledger.count(RegionKind::Page) >= 1);
@@ -143,9 +148,27 @@ mod tests {
             connections_structure_changed: false,
             logs_changed: true,
             rules_changed: true,
+            mode_changed: false,
         });
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert_eq!(ledger.count(RegionKind::Vitals), 0);
+        assert_eq!(ledger.count(RegionKind::Navigation), 0);
+    }
+
+    #[test]
+    fn mode_changed_invalidates_toolbar() {
+        let mut ledger = RegionLedger::new();
+        ledger.apply_tick(&TickOutcome {
+            traffic_changed: false,
+            proxy_values_changed: false,
+            proxy_structure_changed: false,
+            connections_values_changed: false,
+            connections_structure_changed: false,
+            logs_changed: false,
+            rules_changed: false,
+            mode_changed: true,
+        });
+        assert!(ledger.count(RegionKind::Toolbar) >= 1);
         assert_eq!(ledger.count(RegionKind::Navigation), 0);
     }
 }

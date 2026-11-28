@@ -2,7 +2,9 @@
 //!
 //! - `/connections`：连接表 + 累计流量（totals 差分作速率 fallback）
 //! - `/proxies`：代理/策略组列表（失败则 Host 侧 stub）
+//! - `PUT /proxies/{group}`：选节点
 //! - `/rules`：规则只读列表（失败则 Host 侧 stub）
+//! - `GET|PATCH /configs`：代理模式 rule/global/direct
 //! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
 //! - `/logs`：日志流 — 见 [`crate::logs`]（HTTP 流 ≡ WS schema）
 //!
@@ -12,7 +14,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::{ProxyRow, RuleRow};
+use crate::{ProxyMode, ProxyRow, RuleRow};
 
 /// Mihomo 连接列表响应（字段子集）。
 #[derive(Debug, Clone, Deserialize)]
@@ -145,6 +147,87 @@ impl MihomoClient {
             .map_err(|e| format!("rules read: {e}"))?;
         serde_json::from_str(&body).map_err(|e| format!("rules json: {e}"))
     }
+
+    /// `GET /configs`（仅取 `mode`）。
+    pub fn fetch_mode(&self) -> Result<ProxyMode, String> {
+        let url = format!("{}/configs", self.base);
+        let req = self.apply_auth(self.agent().get(&url));
+        let body = req
+            .call()
+            .map_err(|e| format!("GET {url}: {e}"))?
+            .into_string()
+            .map_err(|e| format!("configs read: {e}"))?;
+        let cfg: ConfigsPayload =
+            serde_json::from_str(&body).map_err(|e| format!("configs json: {e}"))?;
+        Ok(ProxyMode::parse(&cfg.mode).unwrap_or(ProxyMode::Rule))
+    }
+
+    /// `PATCH /configs` 设置代理模式。
+    pub fn patch_mode(&self, mode: ProxyMode) -> Result<(), String> {
+        let url = format!("{}/configs", self.base);
+        let body = format!(r#"{{"mode":"{}"}}"#, mode.as_api());
+        let req = self
+            .apply_auth(self.agent().patch(&url))
+            .set("Content-Type", "application/json");
+        req.send_string(&body)
+            .map_err(|e| format!("PATCH {url}: {e}"))?
+            .into_string()
+            .map_err(|e| format!("PATCH configs read: {e}"))?;
+        Ok(())
+    }
+
+    /// `PUT /proxies/{group}` 选节点（body: `{"name":"..."}`）。
+    pub fn select_proxy(&self, group: &str, name: &str) -> Result<(), String> {
+        let url = format!("{}/proxies/{}", self.base, path_encode(group));
+        let body = serde_json::json!({ "name": name }).to_string();
+        let req = self
+            .apply_auth(self.agent().put(&url))
+            .set("Content-Type", "application/json");
+        match req.send_string(&body) {
+            Ok(resp) => {
+                let status = resp.status();
+                let _ = resp.into_string();
+                if (200..300).contains(&status) {
+                    Ok(())
+                } else {
+                    Err(format!("PUT {url}: HTTP {status}"))
+                }
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                Err(format!(
+                    "PUT {url}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ))
+            }
+            Err(e) => Err(format!("PUT {url}: {e}")),
+        }
+    }
+}
+
+/// `GET /configs` 字段子集。
+#[derive(Debug, Clone, Deserialize)]
+struct ConfigsPayload {
+    #[serde(default)]
+    mode: String,
+}
+
+/// RFC3986 path segment 百分号编码（策略组名可能含空格/中文）。
+fn path_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// `GET /rules` 响应（字段子集）。
@@ -341,6 +424,12 @@ mod tests {
         assert_eq!(rows[0].delay_ms, Some(42));
         assert_eq!(rows[1].delay_ms, None);
         assert!(!rows[1].selected);
+    }
+
+    #[test]
+    fn path_encode_spaces_and_unicode() {
+        assert_eq!(path_encode("Proxy"), "Proxy");
+        assert_eq!(path_encode("My Group"), "My%20Group");
     }
 
     #[test]

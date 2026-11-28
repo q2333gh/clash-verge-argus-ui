@@ -83,7 +83,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 4. **P2（已落地）**：Settings 分组壳 + `settings.json` 持久化 + D3b 外置编辑 — [`p2-settings-shell.md`](p2-settings-shell.md)  
 5. **P3（已落地）**：`/traffic` 实时速率 + totals 差分 fallback；Home D4c 混合；`/proxies` 真列表 — [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md)  
 6. **P3b（已落地）**：`/logs` 流 + Logs 虚拟表；`GET /rules` 只读 + D3b；Home 迷你曲线（采样时钟）— [`p3b-logs-rules-curve.md`](p3b-logs-rules-curve.md)  
-7. 下一步：Profiles / Connections 增强 / tiny-skia 曲线纹理
+7. **P3c（已落地）**：代理模式 Global/Rule/Direct；Proxies 选节点；Windows 托盘 stub — [`p3c-mode-proxy-tray.md`](p3c-mode-proxy-tray.md)  
+8. 下一步：真托盘（tray-icon + WindowHandle）· Profiles / Connections 增强 / tiny-skia 曲线纹理
 
 ## 4. Crate / 目录约定（勿乱扩）
 
