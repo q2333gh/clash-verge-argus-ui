@@ -21,7 +21,9 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub mod assets;
 pub mod charts;
+pub mod i18n;
 pub mod nav;
 mod profiles_page;
 pub mod regions;
@@ -34,16 +36,18 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
+use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
     open_settings_in_editor, DataSourceKind, Host, ProfileRow, ProxyMode, TickOutcome, UiSnapshot,
     LIVE_TICK, STUB_TICK,
 };
 use gpui::{
-    div, img, prelude::*, px, App, Application, Bounds, Context, Image, ImageFormat,
+    div, img, prelude::*, px, svg, App, Application, Bounds, Context, Image, ImageFormat,
     InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
+use i18n::{t, Locale, LocalePref};
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
 use tables::VirtualTableState;
@@ -54,6 +58,7 @@ use tray::{hwnd_from_window, TrayAction, TrayState};
 pub struct Desktop {
     pub page: Page,
     pub theme: ThemeMode,
+    pub locale_pref: LocalePref,
     pub snapshot: UiSnapshot,
     pub host: Host,
     pub regions: RegionLedger,
@@ -78,13 +83,16 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(host: Host) -> Self {
         let snapshot = host.snapshot();
-        let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Light);
+        let cfg = host.config();
+        let theme = ThemeMode::parse(&cfg.theme).unwrap_or(ThemeMode::Light);
+        let locale_pref = LocalePref::parse(&cfg.locale).unwrap_or_default();
         let mut sparkline = SparklineCache::default();
         sparkline.sync(&snapshot.rate_history);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
         Self {
             page: Page::Home,
             theme,
+            locale_pref,
             snapshot,
             host,
             regions: RegionLedger::new(),
@@ -99,6 +107,10 @@ impl Desktop {
             profiles,
             delay_was_running: false,
         }
+    }
+
+    pub(crate) fn locale(&self) -> Locale {
+        self.locale_pref.resolve()
     }
 
     fn apply_action_notice(&mut self) {
@@ -270,7 +282,7 @@ impl Desktop {
         self.regions.apply_navigate();
         self.status = format!(
             "navigate → {} | vitals={} nav={} page={} table={}",
-            page.label(),
+            page.id(),
             self.regions.count(RegionKind::Vitals),
             self.regions.count(RegionKind::Navigation),
             self.regions.count(RegionKind::Page),
@@ -573,6 +585,7 @@ impl Desktop {
     fn render_nav(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.page;
         let debug = self.snapshot.debug_overlay;
+        let locale = self.locale();
         // 侧栏迷你速率：与概况带同一 snapshot 字段（消灭重复订阅）。
         let up = Self::format_rate(self.snapshot.up_rate);
         let down = Self::format_rate(self.snapshot.down_rate);
@@ -590,11 +603,13 @@ impl Desktop {
             .gap_1()
             .children(Page::SIDEBAR.iter().map(|&page| {
                 let active = page == current;
-                let label = page.label();
-                let glyph = page.glyph();
-                // Argus 侧栏：选中 = accent 指示条 + selected(15%) + 字形锚点。
+                let label = page.label(locale);
+                let id = page.id();
+                let icon = page.icon_path();
+                let icon_color = if active { p.accent } else { p.ink_3 };
+                // Argus 侧栏：选中 = accent 指示条 + selected(15%) + 嵌入 SVG。
                 div()
-                    .id(SharedString::from(format!("nav-{label}")))
+                    .id(SharedString::from(format!("nav-{id}")))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -617,11 +632,11 @@ impl Desktop {
                         rgba_transparent()
                     }))
                     .child(
-                        div()
-                            .w(px(18.))
-                            .text_sm()
-                            .text_color(if active { p.accent } else { p.ink_3 })
-                            .child(glyph),
+                        svg()
+                            .path(SharedString::from(icon))
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .text_color(icon_color),
                     )
                     .child(label)
                     .on_mouse_down(
@@ -648,7 +663,7 @@ impl Desktop {
                     .child(div().text_xs().text_color(p.ink_3).child(if debug {
                         "traffic (same snap)"
                     } else {
-                        "Traffic"
+                        t(locale, "traffic")
                     }))
                     .child(
                         div()
@@ -1106,13 +1121,14 @@ impl Desktop {
                         cx.notify();
                     }))
                     .children(if total == 0 {
+                        let loc = self.locale();
                         vec![empty_table_hint(
                             p,
-                            "暂无代理",
+                            t(loc, "empty.proxies.title"),
                             if self.snapshot.debug_overlay {
-                                "接 Mihomo 后刷新，或切 stub 看占位列表"
+                                t(loc, "empty.proxies.hint_debug")
                             } else {
-                                "连接 Mihomo 核心后将显示节点列表"
+                                t(loc, "empty.proxies.hint")
                             },
                         )
                         .into_any_element()]
@@ -1832,44 +1848,46 @@ fn rule_row(index: usize, row: &cvau_host::RuleRow, p: Palette) -> impl IntoElem
 
 /// 启动 GPUI 窗口（挂系统托盘；tick 泵送托盘事件）。
 pub fn run_gpui_app(host: Host) {
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
-        let handle = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("Clash Verge × Argus UI".into()),
-                        appears_transparent: false,
-                        traffic_light_position: None,
-                    }),
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    let mut desktop = Desktop::new(host.clone());
-                    if let Some(hwnd) = hwnd_from_window(window) {
-                        desktop.tray.set_hwnd(hwnd);
-                    }
-                    desktop.tray.try_attach_system_tray();
-                    let _ = cvau_host::ensure_profiles_dir();
-                    desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
-                    let entity = cx.new(|_cx| desktop);
-                    // 标题栏关闭 → 隐藏到托盘（不销毁窗口）；托盘「退出」仍 quit。
-                    window.on_window_should_close(cx, {
-                        let entity = entity.clone();
-                        move |window, cx| {
-                            entity.update(cx, |desktop, cx| {
-                                desktop.tray_action(TrayAction::MinimizeToTray, window, cx);
-                            });
-                            false
+    Application::new()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
+            let handle = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("Clash Verge × Argus UI".into()),
+                            appears_transparent: false,
+                            traffic_light_position: None,
+                        }),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        let mut desktop = Desktop::new(host.clone());
+                        if let Some(hwnd) = hwnd_from_window(window) {
+                            desktop.tray.set_hwnd(hwnd);
                         }
-                    });
-                    entity
-                },
-            )
-            .expect("open window");
-        spawn_traffic_ticker(handle, cx);
-    });
+                        desktop.tray.try_attach_system_tray();
+                        let _ = cvau_host::ensure_profiles_dir();
+                        desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
+                        let entity = cx.new(|_cx| desktop);
+                        // 标题栏关闭 → 隐藏到托盘（不销毁窗口）；托盘「退出」仍 quit。
+                        window.on_window_should_close(cx, {
+                            let entity = entity.clone();
+                            move |window, cx| {
+                                entity.update(cx, |desktop, cx| {
+                                    desktop.tray_action(TrayAction::MinimizeToTray, window, cx);
+                                });
+                                false
+                            }
+                        });
+                        entity
+                    },
+                )
+                .expect("open window");
+            spawn_traffic_ticker(handle, cx);
+        });
 }
 
 fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
@@ -1922,7 +1940,7 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
     desktop.navigate(Page::Profiles);
     format!(
         "headless ok page={} src={} mode={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} profiles={} spark#{} tray={}",
-        desktop.page.label(),
+        desktop.page.id(),
         desktop.snapshot.active_source.as_str(),
         desktop.snapshot.proxy_mode.as_str(),
         desktop.regions.count(RegionKind::Vitals),
@@ -1987,6 +2005,27 @@ mod tests {
         d.cycle_theme(false);
         assert_ne!(d.theme, before);
         assert_eq!(d.host.config().theme, d.theme.as_str());
+    }
+
+    #[test]
+    fn locale_pref_switches_nav_label() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.set_locale_pref(LocalePref::En, false);
+        assert_eq!(Page::Home.label(d.locale()), "Home");
+        d.set_locale_pref(LocalePref::ZhCn, false);
+        assert_eq!(Page::Home.label(d.locale()), "主页");
+        assert_eq!(d.host.config().locale, "zh-CN");
+    }
+
+    #[test]
+    fn dark_theme_palette_keeps_layout_tokens() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.set_theme_mode(ThemeMode::Dark, false);
+        let p = d.palette();
+        assert!(p.dark_contrast_ok());
+        assert_eq!(d.host.config().theme, "dark");
     }
 
     #[test]

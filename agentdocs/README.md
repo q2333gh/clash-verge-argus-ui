@@ -8,6 +8,7 @@
 |------|------|
 | **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
 | **[windows-release.md](windows-release.md)** | Windows 打包：`build-release.ps1` · tag `v*` · 安装/运行/联 Mihomo · 版本约定 |
+| **[icons-i18n-dark.md](icons-i18n-dark.md)** | 侧栏真图标 SVG · zh-CN/en i18n · Dark 快速校对 · **已完成 vs 仍缺** |
 | **[ui-polish-debug-overlay.md](ui-polish-debug-overlay.md)** | UI 打磨：Debug overlay 默认关 · 空态/侧栏 · TUN 说明 · **已完成 vs 仍缺** |
 | **[p3h-tun-mode.md](p3h-tun-mode.md)** | P3h：TUN Settings/Home 开关 · PATCH tun.enable · stub 模拟 |
 | **[p3g-curve-delay-refresh.md](p3g-curve-delay-refresh.md)** | P3g：tiny-skia 曲线 · 测速进度/并行 · Profiles 定时刷新 |

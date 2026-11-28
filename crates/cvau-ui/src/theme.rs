@@ -137,13 +137,27 @@ impl Palette {
         }
     }
 
+    /// 解析 `system` → OS 深色偏好（Windows AppsUseLightTheme）；否则 light/dark。
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Light => Self::light(),
-            // System：暂无 OS 检测时回退 light（默认浅色，非暗色优先）。
-            ThemeMode::System => Self::light(),
             ThemeMode::Dark => Self::dark(),
+            ThemeMode::System => {
+                if cvau_host::system_prefers_dark() {
+                    Self::dark()
+                } else {
+                    Self::light()
+                }
+            }
         }
+    }
+
+    /// Dark 快速校对用：关键对比不塌（ink 亮于 window_bg 通道、accent 与 light 不同）。
+    pub fn dark_contrast_ok(self) -> bool {
+        self.ink.r + self.ink.g + self.ink.b
+            > self.window_bg.r + self.window_bg.g + self.window_bg.b
+            && self.stroke.a > 0.0
+            && self.layer_strong.a > 0.0
     }
 
     pub fn token(self, key: SemanticToken) -> Rgba {
@@ -188,10 +202,20 @@ mod tests {
     #[test]
     fn default_mode_is_light() {
         assert_eq!(ThemeMode::default(), ThemeMode::Light);
+        // System 跟随 OS；显式 Light 仍为 Argus light。
         assert_eq!(
-            Palette::for_mode(ThemeMode::System).accent,
+            Palette::for_mode(ThemeMode::Light).accent,
             Palette::light().accent
         );
+    }
+
+    #[test]
+    fn dark_palette_keeps_contrast() {
+        let d = Palette::dark();
+        assert!(d.dark_contrast_ok());
+        assert_ne!(d.window_bg, Palette::light().window_bg);
+        assert_ne!(d.ink, Palette::light().ink);
+        assert_ne!(d.accent, Palette::light().accent);
     }
 
     #[test]

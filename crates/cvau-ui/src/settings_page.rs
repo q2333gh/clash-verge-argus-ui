@@ -8,6 +8,7 @@ use gpui::{
     ParentElement, SharedString, Styled,
 };
 
+use crate::i18n::{t, LocalePref};
 use crate::theme::{Palette, ThemeMode};
 use crate::Desktop;
 
@@ -70,12 +71,14 @@ fn action_btn(
 impl Desktop {
     pub(crate) fn render_settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.host.config();
+        let loc = self.locale();
         let secret_disp = match &cfg.mihomo_secret {
             Some(s) if !s.is_empty() => format!("•••••••• ({} chars)", s.len()),
             _ => "(none)".into(),
         };
         let path_disp = settings_path().display().to_string();
         let dir_disp = config_dir().display().to_string();
+        let resolved = self.locale().as_str();
 
         div()
             .id("settings-shell")
@@ -86,16 +89,16 @@ impl Desktop {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .child("Settings"),
+                    .child(t(loc, "settings.title")),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(p.ink_3)
                     .child(if self.snapshot.debug_overlay {
-                        "P2 壳 · D5 Argus tokens · D3b 外置编辑器（无内嵌 YAML/JSON 编辑）"
+                        t(loc, "settings.intro_debug")
                     } else {
-                        "偏好会写入本机 settings.json；URL/密钥请用外置编辑器修改。"
+                        t(loc, "settings.intro")
                     }),
             )
             // —— 通用 ——
@@ -109,13 +112,48 @@ impl Desktop {
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.layer)
-                    .child(section_title("通用", p))
+                    .child(section_title(t(loc, "settings.general"), p))
                     .child(row_label(
                         "配置目录",
                         dir_disp,
                         p,
                     ))
                     .child(row_label("settings.json", path_disp, p))
+                    .child(row_label(
+                        t(loc, "settings.language"),
+                        format!("{} → {resolved}", self.locale_pref.as_str()),
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(locale_pref_btn(
+                                "btn-locale-system",
+                                t(loc, "lang.system"),
+                                LocalePref::System,
+                                self.locale_pref,
+                                p,
+                                cx,
+                            ))
+                            .child(locale_pref_btn(
+                                "btn-locale-zh",
+                                t(loc, "lang.zh-CN"),
+                                LocalePref::ZhCn,
+                                self.locale_pref,
+                                p,
+                                cx,
+                            ))
+                            .child(locale_pref_btn(
+                                "btn-locale-en",
+                                t(loc, "lang.en"),
+                                LocalePref::En,
+                                self.locale_pref,
+                                p,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
@@ -170,15 +208,15 @@ impl Desktop {
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.layer)
-                    .child(section_title("外观（Argus theme tokens · D5）", p))
+                    .child(section_title(t(loc, "settings.appearance"), p))
                     .child(row_label(
-                        "Theme",
+                        t(loc, "settings.theme"),
                         format!("{:?} · layer={} · 默认 light", self.theme, cfg.layer_theme.as_str()),
                         p,
                     ))
                     .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "Argus theme.json tokens · 默认浅色；无 css_injection",
+                            t(loc, "settings.theme_hint"),
                         ),
                     )
                     .child(
@@ -187,11 +225,25 @@ impl Desktop {
                             .gap_2()
                             .items_center()
                             .flex_wrap()
-                            .child(theme_mode_btn("btn-theme-light", "Light", ThemeMode::Light, self.theme, p, cx))
-                            .child(theme_mode_btn("btn-theme-dark", "Dark", ThemeMode::Dark, self.theme, p, cx))
+                            .child(theme_mode_btn(
+                                "btn-theme-light",
+                                t(loc, "theme.light"),
+                                ThemeMode::Light,
+                                self.theme,
+                                p,
+                                cx,
+                            ))
+                            .child(theme_mode_btn(
+                                "btn-theme-dark",
+                                t(loc, "theme.dark"),
+                                ThemeMode::Dark,
+                                self.theme,
+                                p,
+                                cx,
+                            ))
                             .child(theme_mode_btn(
                                 "btn-theme-system",
-                                "System→light",
+                                t(loc, "theme.system"),
                                 ThemeMode::System,
                                 self.theme,
                                 p,
@@ -616,6 +668,30 @@ impl Desktop {
         self.regions
             .invalidate(crate::regions::RegionKind::Vitals, "theme");
         self.status = format!("theme → {:?} (persisted={persist})", self.theme).into();
+        self.status_error = false;
+    }
+
+    pub(crate) fn set_locale_pref(&mut self, pref: LocalePref, persist: bool) {
+        self.locale_pref = pref;
+        self.host.set_locale(pref.as_str());
+        if persist {
+            let _ = self.host.persist_settings();
+        }
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "locale");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Navigation, "locale");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Toolbar, "locale");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Vitals, "locale");
+        self.status = format!(
+            "locale → {} ({}) persisted={persist}",
+            pref.as_str(),
+            pref.resolve().as_str()
+        )
+        .into();
+        self.status_error = false;
     }
 
     pub(crate) fn toggle_home_cards(&mut self, persist: bool) {
@@ -681,19 +757,25 @@ impl Desktop {
         if let Some(mode) = ThemeMode::parse(&s.theme) {
             self.theme = mode;
         }
+        if let Some(pref) = LocalePref::parse(&s.locale) {
+            self.locale_pref = pref;
+        }
         self.regions
             .invalidate(crate::regions::RegionKind::Page, "reload_settings");
         self.regions
             .invalidate(crate::regions::RegionKind::Vitals, "reload_settings");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Navigation, "reload_settings");
         self.status = format!(
-            "reloaded settings.json · theme={} source={}",
-            s.theme, s.data_source
+            "reloaded settings.json · theme={} locale={} source={}",
+            s.theme, s.locale, s.data_source
         )
         .into();
     }
 
     pub(crate) fn persist_current_settings(&mut self) {
         self.host.set_theme(self.theme.as_str());
+        self.host.set_locale(self.locale_pref.as_str());
         match self.host.persist_settings() {
             Ok(path) => {
                 self.status = format!("saved · {}", path.display()).into();
@@ -748,6 +830,46 @@ fn theme_mode_btn(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
                 this.set_theme_mode(mode, true);
+                cx.notify();
+            }),
+        )
+}
+
+fn locale_pref_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    pref: LocalePref,
+    current: LocalePref,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+) -> impl IntoElement {
+    let active = pref == current;
+    let id = id.into();
+    let label = label.into();
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .text_xs()
+        .border_1()
+        .when(active, |el| {
+            el.bg(p.accent)
+                .border_color(p.accent)
+                .text_color(p.on_accent)
+        })
+        .when(!active, |el| {
+            el.bg(p.control)
+                .border_color(p.stroke)
+                .text_color(p.ink)
+                .hover(|el| el.bg(p.hover))
+        })
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.set_locale_pref(pref, true);
                 cx.notify();
             }),
         )

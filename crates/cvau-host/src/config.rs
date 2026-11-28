@@ -89,6 +89,8 @@ pub struct HostConfig {
     pub mihomo_secret: Option<String>,
     /// 外观 theme 字符串（与 `AppSettings.theme` 一致）；UI 解析为 ThemeMode。
     pub theme: String,
+    /// 界面语言：`system` | `zh-CN` | `en`。
+    pub locale: String,
     /// D4c：Home 简单卡片区开关。
     pub home_show_cards: bool,
     /// 开发用 Debug overlay（默认关）。
@@ -117,6 +119,7 @@ impl HostConfig {
             mihomo_url: "http://127.0.0.1:9090".into(),
             mihomo_secret: None,
             theme: "light".into(),
+            locale: "system".into(),
             home_show_cards: false,
             debug_overlay: false,
             system_proxy: false,
@@ -170,6 +173,7 @@ impl HostConfig {
             cfg.mihomo_url = file.mihomo_url.clone();
             cfg.mihomo_secret = file.mihomo_secret.clone();
             cfg.theme = file.theme.clone();
+            cfg.locale = file.locale.clone();
             cfg.home_show_cards = file.home_show_cards;
             cfg.debug_overlay = file.debug_overlay;
             cfg.system_proxy = file.system_proxy;
@@ -212,6 +216,16 @@ impl HostConfig {
             if matches!(t.as_str(), "light" | "dark" | "system") {
                 cfg.theme = t;
                 layer_theme = ConfigLayer::Env;
+            }
+        }
+        if let Ok(v) = env::var("CVAU_LOCALE") {
+            let loc = v.trim();
+            if matches!(loc, "system" | "zh-CN" | "en" | "zh" | "en-US") {
+                cfg.locale = match loc {
+                    "zh" => "zh-CN".into(),
+                    "en-US" => "en".into(),
+                    other => other.to_string(),
+                };
             }
         }
 
@@ -299,6 +313,7 @@ impl HostConfig {
     pub fn to_app_settings(&self) -> AppSettings {
         AppSettings {
             theme: self.theme.clone(),
+            locale: self.locale.clone(),
             data_source: self.source.as_str().to_string(),
             mihomo_url: self.mihomo_url.clone(),
             mihomo_secret: self.mihomo_secret.clone(),
@@ -345,6 +360,7 @@ mod tests {
     fn resolve_with_settings_then_cli() {
         let file = AppSettings {
             theme: "system".into(),
+            locale: "zh-CN".into(),
             data_source: "stub".into(),
             mihomo_url: "http://127.0.0.1:1".into(),
             mihomo_secret: Some("from-file".into()),

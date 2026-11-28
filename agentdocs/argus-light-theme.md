@@ -10,7 +10,7 @@
 |----|------|
 | 默认 `theme=light` | `AppSettings` / `HostConfig` / `ThemeMode::default` |
 | Palette 对齐 Argus light/dark | accent / ink / window-bg / layer / net↑ / cpu↓ / danger / io warning |
-| System 回退 | 暂无 OS 检测 → **light**（非 dark） |
+| System 回退 | Windows 读 `AppsUseLightTheme`；失败 → **light** |
 | Settings 外观 | Light / Dark / System 显式按钮 + 循环 |
 | 侧栏 / 概况 / 表 / 按钮 | 选中条 + selected@15%、control 面、toolbar 48 |
 
