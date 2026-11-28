@@ -29,9 +29,21 @@ cd X:\code\clash-verge-argus-ui
 .\scripts\run-stub.ps1        # 打开 GPUI 窗口
 .\scripts\run-stub.ps1 -Headless
 .\scripts\build-release.ps1   # → dist\cvau.exe
+.\scripts\publish-release.ps1 # Release 池：draft + 上传 exe（合 main 后）
 ```
 
-可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run` / `just release`。
+可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run` / `just release` / `just publish-release`。
+
+### Release 池（合 main 后）
+
+功能合入 `main` 后另开并行 worker 打 Windows 包（**不阻塞** Profiles 等开发）：
+
+```powershell
+.\scripts\publish-release.ps1          # 默认 draft；日志 → agentdocs/release-logs/
+# just publish-release
+```
+
+召唤话术 / worktree 约定：[`agentdocs/windows-release.md`](agentdocs/windows-release.md) · [`agentdocs/dev-loop.md`](agentdocs/dev-loop.md) §3.0。
 
 ### 安装 / 运行 / 联 Mihomo
 
@@ -51,8 +63,7 @@ cd X:\code\clash-verge-argus-ui
 | Cargo | `[workspace.package] version`（当前 **0.1.0**） |
 | Tag | **`vX.Y.Z`**，与 workspace version 对齐（例 `v0.1.0`） |
 | 产物 | 本地 `dist\cvau.exe`；Release `cvau-vX.Y.Z-windows-x86_64.exe` |
-
-推 tag `v*` → workflow **`release-draft`** 打 Windows artifact 并创建草稿 Release。
+| 主路径 | 本机 **`publish-release.ps1`**（Release 池）；GHA `release-draft` 为 tag 备份 |
 
 ### Demo（M1–P3d）
 
@@ -78,9 +89,10 @@ crates/cvau-ui      # Desktop / nav / theme / regions / tables / settings / prof
 resources/          # Argus theme.json 镜像（D5）
 docs/               # 用户可读可执行计划 + screenshots
 agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3d + 浅色主题 + 发布说明
-scripts/            # PowerShell 门禁 / run-stub / build-release
+scripts/            # PowerShell 门禁 / run-stub / build-release / publish-release
 dist/               # （gitignore）release 拷贝：cvau.exe
-.github/workflows/  # ci · release-draft（tag v* → Windows exe）
+agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
+.github/workflows/  # ci · release-draft（tag v* → Windows exe，备份）
 ```
 
 ## 文档入口
@@ -88,8 +100,8 @@ dist/               # （gitignore）release 拷贝：cvau.exe
 | 文档 | 说明 |
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
-| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main |
-| **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release.ps1`、tag/`v*`、安装运行联 Mihomo |
+| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main→**Release 池** |
+| **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release` / **`publish-release`**、Release 池召唤、安装运行联 Mihomo |
 | **[UI 打磨 / Debug overlay](agentdocs/ui-polish-debug-overlay.md)** | 默认隐藏调试条 · 已完成 vs 仍缺 |
 | **[P3d profiles/tray](agentdocs/p3d-profiles-real-tray.md)** | 真托盘、Profiles 本地目录 |
 | **[P3c mode/select/tray](agentdocs/p3c-mode-proxy-tray.md)** | 代理模式、选节点、托盘 stub |
@@ -107,9 +119,9 @@ dist/               # （gitignore）release 拷贝：cvau.exe
 | Workflow | 作用 |
 |----------|------|
 | **`ci`** | PR / push `main`：Windows 上 `fmt` + `clippy` + `check` + `test` |
-| **`release-draft`** | tag `v*`：`cargo build --release` → 上传 `cvau-<tag>-windows-x86_64.exe` + Release 草稿 |
+| **`release-draft`** | tag `v*`：Windows exe + Release 草稿（**备份**；主路径为本机 Release 池） |
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3f** 已合入；**Windows 打包/发布**（`build-release.ps1` + tag 产物）已接线。下一步：tiny-skia 曲线纹理 · 测速进度/并行限流 · 订阅自动刷新。  
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3h / UI 打磨切片** 已合入；**Windows 打包 + Release 池**（`publish-release.ps1`）已接线。  
 Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。

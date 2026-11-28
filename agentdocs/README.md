@@ -6,8 +6,9 @@
 
 | 文档 | 内容 |
 |------|------|
-| **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
-| **[windows-release.md](windows-release.md)** | Windows 打包：`build-release.ps1` · tag `v*` · 安装/运行/联 Mihomo · 版本约定 |
+| **[dev-loop.md](dev-loop.md)** | 本地开发、CI、迭代循环（计划→实现→检查→合 main→**Release 池**）、crate 约定、决策表 |
+| **[windows-release.md](windows-release.md)** | Windows 打包 / **Release 池**：`publish-release.ps1` · 召唤话术 · tag `v*` · 安装运行 |
+| **[release-logs/](release-logs/)** | 本机 `publish-release` 日志目录（`*.log` 不入库） |
 | **[icons-i18n-dark.md](icons-i18n-dark.md)** | 侧栏真图标 SVG · zh-CN/en i18n · Dark 快速校对 · **已完成 vs 仍缺** |
 | **[ui-polish-debug-overlay.md](ui-polish-debug-overlay.md)** | UI 打磨：Debug overlay 默认关 · 空态/侧栏 · TUN 说明 · **已完成 vs 仍缺** |
 | **[p3h-tun-mode.md](p3h-tun-mode.md)** | P3h：TUN Settings/Home 开关 · PATCH tun.enable · stub 模拟 |
@@ -49,6 +50,7 @@
 ## CI
 
 - Workflow **`ci`**：Windows 上 fmt / clippy / check / test  
-- Workflow **`release-draft`**：`v*` tag → release 构建 + Windows exe 附件 + Release 草稿  
+- Workflow **`release-draft`**：`v*` tag → Windows exe + Release 草稿（备份）  
+- **Release 池（主路径）**：合 main 后 `.\scripts\publish-release.ps1`  
 
-详见 [dev-loop.md §2](dev-loop.md) · [windows-release.md](windows-release.md)。
+详见 [dev-loop.md §3.0](dev-loop.md) · [windows-release.md](windows-release.md)。
