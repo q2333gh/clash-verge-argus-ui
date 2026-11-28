@@ -21,18 +21,19 @@
 CLI  (--stub / --data-source / --mihomo-url / --mihomo-secret / --theme)
   >  env  (CVAU_DATA_SOURCE · CVAU_MIHOMO_URL|MIHOMO_API · CVAU_MIHOMO_SECRET|MIHOMO_SECRET · CVAU_THEME)
   >  settings.json
-  >  内置默认 (auto · http://127.0.0.1:9090 · theme=dark)
+  >  内置默认 (auto · http://127.0.0.1:9090 · theme=light)
 ```
 
 - CLI / env **不会**写回 `settings.json`。  
 - Settings UI 改动只持久化到 json；关于页展示各字段的 `ConfigLayer`（`cli` / `env` / `settings.json` / `default`）。  
-- 改 URL / secret：外置编辑 `settings.json` →「从磁盘重载」（P2 壳不做内嵌文本框）。
+- 改 URL / secret：外置编辑 `settings.json` →「从磁盘重载」（P2 壳不做内嵌文本框）。  
+- 外观默认 **light**（Argus 浅色）；Settings 可切 Light/Dark/System。详见 [`argus-light-theme.md`](argus-light-theme.md)。
 
 ## settings.json 字段
 
 ```json
 {
-  "theme": "dark",
+  "theme": "light",
   "data_source": "auto",
   "mihomo_url": "http://127.0.0.1:9090",
   "mihomo_secret": null,

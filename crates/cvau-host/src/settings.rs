@@ -5,7 +5,7 @@
 //! 1. **CLI**：`--stub` / `--data-source` / `--mihomo-url` / `--mihomo-secret`
 //! 2. **环境变量**：`CVAU_*`（及 `MIHOMO_API` / `MIHOMO_SECRET` 别名）
 //! 3. **`settings.json`**（本模块读写）
-//! 4. **内置默认**：`auto` · `http://127.0.0.1:9090` · theme `dark`
+//! 4. **内置默认**：`auto` · `http://127.0.0.1:9090` · theme `light`
 //!
 //! CLI / env **不写回** json；Settings UI 改动只持久化到 json。
 //! 进程内生效值 = 上述合并结果（见 [`crate::HostConfig::resolve`]）。
@@ -37,7 +37,7 @@ pub struct AppSettings {
 }
 
 fn default_theme() -> String {
-    "dark".into()
+    "light".into()
 }
 
 fn default_data_source() -> String {
@@ -241,7 +241,12 @@ mod tests {
             ..Default::default()
         };
         s.normalize();
-        assert_eq!(s.theme, "dark");
+        assert_eq!(s.theme, "light");
+    }
+
+    #[test]
+    fn default_theme_is_light() {
+        assert_eq!(AppSettings::default().theme, "light");
     }
 
     #[test]

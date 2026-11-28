@@ -15,6 +15,8 @@
 | **[p2-settings-shell.md](p2-settings-shell.md)** | P2：Settings 分组壳 / settings.json / CLI·env 优先级 / D3b |
 | **[p1-realtime-data.md](p1-realtime-data.md)** | P1：Mihomo 真源 / fallback / Connections 虚拟表 / 配置 |
 | **[m1-gpui-shell.md](m1-gpui-shell.md)** | M1 完成范围、Demo 跑法、GPUI 依赖说明 |
+| **[argus-light-theme.md](argus-light-theme.md)** | 默认 light · Argus theme.json tokens · Settings 外观切换 |
+| [Argus light 截图](../docs/screenshots/argus-light.png) | 浅色侧栏 + 概况带 |
 | [M1 stub 截图](../docs/screenshots/m1-stub.png) | 侧栏 + 概况带 + 代理表 |
 
 一口令：`.\scripts\check.ps1`（或 `just check`）。
@@ -34,7 +36,7 @@
 | **D2** | Win-only + Argus GPUI |
 | **D3b** | 外置编辑器为主 |
 | **D4c** | 混合 Home |
-| **D5** | Argus 主题；废弃 css_injection |
+| **D5** | Argus 主题；**默认 light**；废弃 css_injection |
 
 完整表与阶段见 [`docs/clash-verge-argus-ui-plan.md`](../docs/clash-verge-argus-ui-plan.md)。仓根 [`README.md`](../README.md) 同步同一决策。
 

@@ -4,7 +4,8 @@
 
 use cvau_host::{config_dir, settings_path, DataSourceKind};
 use gpui::{
-    div, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
+    div, prelude::FluentBuilder, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Styled,
 };
 
 use crate::theme::{Palette, ThemeMode};
@@ -50,7 +51,7 @@ fn action_btn(
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .bg(p.hover)
+        .bg(p.control)
         .border_1()
         .border_color(p.stroke)
         .text_xs()
@@ -168,12 +169,12 @@ impl Desktop {
                     .child(section_title("外观（Argus theme tokens · D5）", p))
                     .child(row_label(
                         "Theme",
-                        format!("{:?} · layer={}", self.theme, cfg.layer_theme.as_str()),
+                        format!("{:?} · layer={} · 默认 light", self.theme, cfg.layer_theme.as_str()),
                         p,
                     ))
                     .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "无 css_injection；语义色：accent / upload / download / danger / warning",
+                            "Argus theme.json tokens · 默认浅色；无 css_injection",
                         ),
                     )
                     .child(
@@ -181,9 +182,20 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .items_center()
+                            .flex_wrap()
+                            .child(theme_mode_btn("btn-theme-light", "Light", ThemeMode::Light, self.theme, p, cx))
+                            .child(theme_mode_btn("btn-theme-dark", "Dark", ThemeMode::Dark, self.theme, p, cx))
+                            .child(theme_mode_btn(
+                                "btn-theme-system",
+                                "System→light",
+                                ThemeMode::System,
+                                self.theme,
+                                p,
+                                cx,
+                            ))
                             .child(action_btn(
                                 "btn-cycle-theme",
-                                format!("切换主题 → {:?}", self.theme.cycle()),
+                                format!("循环 → {:?}", self.theme.cycle()),
                                 p,
                                 cx,
                                 |this, _cx| {
@@ -321,7 +333,11 @@ impl Desktop {
     }
 
     pub(crate) fn cycle_theme(&mut self, persist: bool) {
-        self.theme = self.theme.cycle();
+        self.set_theme_mode(self.theme.cycle(), persist);
+    }
+
+    pub(crate) fn set_theme_mode(&mut self, mode: ThemeMode, persist: bool) {
+        self.theme = mode;
         self.host.set_theme(self.theme.as_str());
         if persist {
             let _ = self.host.persist_settings();
@@ -330,6 +346,10 @@ impl Desktop {
             .invalidate(crate::regions::RegionKind::Page, "theme");
         self.regions
             .invalidate(crate::regions::RegionKind::Toolbar, "theme");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Navigation, "theme");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Vitals, "theme");
         self.status = format!("theme → {:?} (persisted={persist})", self.theme).into();
     }
 
@@ -403,6 +423,46 @@ fn next_source(kind: DataSourceKind) -> DataSourceKind {
         DataSourceKind::Mihomo => DataSourceKind::Stub,
         DataSourceKind::Stub => DataSourceKind::Auto,
     }
+}
+
+fn theme_mode_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    mode: ThemeMode,
+    current: ThemeMode,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+) -> impl IntoElement {
+    let active = mode == current;
+    let id = id.into();
+    let label = label.into();
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .text_xs()
+        .border_1()
+        .when(active, |el| {
+            el.bg(p.accent)
+                .border_color(p.accent)
+                .text_color(p.on_accent)
+        })
+        .when(!active, |el| {
+            el.bg(p.control)
+                .border_color(p.stroke)
+                .text_color(p.ink)
+                .hover(|el| el.bg(p.hover))
+        })
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.set_theme_mode(mode, true);
+                cx.notify();
+            }),
+        )
 }
 
 fn token_swatch(label: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {

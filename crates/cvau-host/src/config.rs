@@ -110,7 +110,7 @@ impl HostConfig {
             source: DataSourceKind::Stub,
             mihomo_url: "http://127.0.0.1:9090".into(),
             mihomo_secret: None,
-            theme: "dark".into(),
+            theme: "light".into(),
             home_show_cards: false,
             layer_source: ConfigLayer::Default,
             layer_url: ConfigLayer::Default,
@@ -148,7 +148,7 @@ impl HostConfig {
     ) -> Self {
         let mut cfg = Self::stub_only();
         cfg.source = DataSourceKind::Auto;
-        cfg.theme = "dark".into();
+        cfg.theme = "light".into();
 
         // 3) settings.json
         let mut layer_source = ConfigLayer::Default;
@@ -358,6 +358,7 @@ mod tests {
         let file = AppSettings::default();
         let cfg = HostConfig::resolve_with_settings_ex(&file, false, None);
         assert_eq!(cfg.source, DataSourceKind::Auto);
+        assert_eq!(cfg.theme, "light");
         assert_eq!(cfg.layer_source, ConfigLayer::Default);
         assert_eq!(cfg.layer_theme, ConfigLayer::Default);
     }
