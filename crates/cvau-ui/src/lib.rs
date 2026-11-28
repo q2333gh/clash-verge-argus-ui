@@ -13,6 +13,7 @@
 //! P2：Settings 持久化 + 分组壳。
 //! P3：`/traffic` 速率 + Home D4c 混合 + `/proxies` 真列表。
 //! P3b：Logs `/logs` · Rules `/rules` · Home 迷你曲线。
+//! P3c：代理模式切换 · Proxies 选节点 · 托盘 stub 入口。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -22,12 +23,14 @@ pub mod regions;
 mod settings_page;
 pub mod tables;
 pub mod theme;
+pub mod tray;
 
 use std::time::Duration;
 
 use charts::SparklineCache;
 use cvau_host::{
-    open_settings_in_editor, DataSourceKind, Host, TickOutcome, UiSnapshot, LIVE_TICK, STUB_TICK,
+    open_settings_in_editor, DataSourceKind, Host, ProxyMode, TickOutcome, UiSnapshot, LIVE_TICK,
+    STUB_TICK,
 };
 use gpui::{
     div, prelude::*, px, App, Application, Bounds, Context, Entity, InteractiveElement,
@@ -38,6 +41,7 @@ use nav::Page;
 use regions::{RegionKind, RegionLedger};
 use tables::VirtualTableState;
 use theme::{Palette, ThemeMode};
+use tray::{TrayAction, TrayStub};
 
 /// UI 根状态（对应 Argus `Desktop`）。
 pub struct Desktop {
@@ -54,6 +58,10 @@ pub struct Desktop {
     pub sparkline: SparklineCache,
     /// 最近一次失效摘要（状态栏演示用）。
     pub status: SharedString,
+    /// 操作失败时状态条用警告色。
+    pub status_error: bool,
+    /// Windows 托盘 stub（真 hide/show 见 agentdocs）。
+    pub tray: TrayStub,
 }
 
 impl Desktop {
@@ -74,7 +82,39 @@ impl Desktop {
             rule_table: VirtualTableState::default(),
             sparkline,
             status: "ready".into(),
+            status_error: false,
+            tray: TrayStub::new(),
         }
+    }
+
+    fn apply_action_notice(&mut self) {
+        if let Some(n) = self.snapshot.last_action.clone() {
+            self.status = n.message.into();
+            self.status_error = !n.ok;
+        }
+    }
+
+    pub fn set_proxy_mode(&mut self, mode: ProxyMode) {
+        let _ = self.host.set_proxy_mode(mode);
+        self.snapshot = self.host.snapshot();
+        self.apply_action_notice();
+        self.regions.invalidate(RegionKind::Toolbar, "mode");
+        self.regions.invalidate(RegionKind::Page, "mode");
+    }
+
+    pub fn select_proxy_row(&mut self, group: &str, name: &str) {
+        let _ = self.host.select_proxy(group, name);
+        self.snapshot = self.host.snapshot();
+        self.apply_action_notice();
+        self.regions.invalidate(RegionKind::TableBody, "select");
+        self.regions.invalidate(RegionKind::Page, "select");
+    }
+
+    pub fn tray_action(&mut self, action: TrayAction) {
+        let msg = self.tray.apply(action);
+        self.status = msg.into();
+        self.status_error = false;
+        self.regions.invalidate(RegionKind::Toolbar, "tray");
     }
 
     pub fn navigate(&mut self, page: Page) {
@@ -100,10 +140,20 @@ impl Desktop {
         // 采样时钟：仅 sample_seq 变化才重建 sparkline 字符串。
         let _ = self.sparkline.sync(&self.snapshot.rate_history);
         self.regions.apply_tick(&outcome);
+        // 失败 toast 钉在状态条，直到下一次用户操作覆盖。
+        if let Some(n) = &self.snapshot.last_action {
+            if !n.ok {
+                self.status = n.message.clone().into();
+                self.status_error = true;
+                return outcome;
+            }
+        }
+        self.status_error = false;
         self.status = format!(
-            "tick #{} · {} | ↑{} ↓{} B/s · {} conns · {} logs · {} rules | vitals={} table={} nav={}",
+            "tick #{} · {} · mode={} | ↑{} ↓{} B/s · {} conns · {} logs · {} rules | vitals={} table={} nav={}",
             self.snapshot.tick,
             self.snapshot.active_source.as_str(),
+            self.snapshot.proxy_mode.as_str(),
             self.snapshot.up_rate,
             self.snapshot.down_rate,
             self.snapshot.connections.len(),
@@ -209,6 +259,7 @@ impl Render for Desktop {
 impl Desktop {
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let src_label = format!("{} · click to cycle", self.snapshot.active_source.as_str());
+        let current_mode = self.snapshot.proxy_mode;
         div()
             .id("region-toolbar")
             .h(px(44.))
@@ -253,25 +304,108 @@ impl Desktop {
                                     cx.notify();
                                 }),
                             ),
+                    )
+                    .child(
+                        div()
+                            .id("mode-switcher")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children(ProxyMode::ALL.iter().map(|&mode| {
+                                let active = mode == current_mode;
+                                div()
+                                    .id(SharedString::from(format!("mode-{}", mode.as_api())))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .when(active, |el| el.bg(p.accent).text_color(p.on_accent))
+                                    .when(!active, |el| {
+                                        el.bg(p.hover)
+                                            .text_color(p.ink_2)
+                                            .hover(|el| el.text_color(p.ink))
+                                    })
+                                    .child(mode.as_str())
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.set_proxy_mode(mode);
+                                            cx.notify();
+                                        }),
+                                    )
+                            })),
                     ),
             )
             .child(
                 div()
-                    .id("btn-toolbar-theme")
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(p.ink_2)
-                    .hover(|el| el.bg(p.hover).text_color(p.ink))
-                    .child(format!("theme={:?} · click · D5", self.theme))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.cycle_theme(true);
-                            cx.notify();
-                        }),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("btn-tray-minimize")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.ink_2)
+                            .hover(|el| el.bg(p.hover).text_color(p.ink))
+                            .child(if self.tray.minimized {
+                                "托盘·显示"
+                            } else {
+                                "托盘·最小化"
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.tray.minimized {
+                                        this.tray_action(TrayAction::Show);
+                                    } else {
+                                        this.tray_action(TrayAction::MinimizeToTray);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("btn-tray-exit")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.warning)
+                            .hover(|el| el.bg(p.hover))
+                            .child("托盘·退出")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.tray_action(TrayAction::Exit);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("btn-toolbar-theme")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.ink_2)
+                            .hover(|el| el.bg(p.hover).text_color(p.ink))
+                            .child(format!("theme={:?} · click · D5", self.theme))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cycle_theme(true);
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             )
     }
@@ -448,6 +582,12 @@ impl Desktop {
                         p.ink_2,
                         p,
                     ))
+                    .child(home_stat(
+                        "Mode",
+                        self.snapshot.proxy_mode.as_str(),
+                        p.accent,
+                        p,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -459,9 +599,10 @@ impl Desktop {
                                     .text_xs()
                                     .text_color(p.ink_3)
                                     .child(format!(
-                                        "rate={} · {}",
+                                        "rate={} · {} · mode={}",
                                         self.snapshot.rate_source.as_str(),
-                                        self.snapshot.active_source.as_str()
+                                        self.snapshot.active_source.as_str(),
+                                        self.snapshot.proxy_mode.as_api()
                                     )),
                             )
                             .child(
@@ -525,14 +666,16 @@ impl Desktop {
                     )
                     .child(
                         div().text_sm().text_color(p.ink_2).child(
-                            "概况数字 + 迷你曲线 + 本区为默认 D4c；曲线仅采样时钟重建。卡片区 Settings → 外观。",
+                            "概况数字 + 迷你曲线 + 本区为默认 D4c；曲线仅采样时钟重建。模式切换在顶栏 Global/Rule/Direct。",
                         ),
                     )
                     .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "tick={} · cards={} · spark#{} · {}",
+                        "tick={} · mode={} · cards={} · spark#{} · tray={} · {}",
                         self.snapshot.tick,
+                        self.snapshot.proxy_mode.as_str(),
                         if show_cards { "on" } else { "off" },
                         self.sparkline.last_seq,
+                        self.tray.status_label(),
                         self.snapshot.source_detail
                     ))),
             )
@@ -612,11 +755,18 @@ impl Desktop {
                             .child("Proxies"),
                     )
                     .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "virtual rows {}–{} / {} · scroll wheel",
+                        "virtual rows {}–{} / {} · click 选节点 · mode={}",
                         window.first.saturating_add(1).min(total.max(1)),
                         window.end(),
-                        total
+                        total,
+                        self.snapshot.proxy_mode.as_str()
                     ))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.ink_3)
+                    .child("点击行 → PUT /proxies/{group}；失败见底栏 toast/状态条"),
             )
             .child(proxy_header(p))
             .child(
@@ -634,6 +784,7 @@ impl Desktop {
                         let dy: f32 = -f32::from(pixel_delta.y);
                         this.proxy_table.scroll_by(dy, this.snapshot.proxies.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
+                        this.status_error = false;
                         this.status = format!(
                             "scroll proxies · nav={} vitals={}",
                             this.regions.count(RegionKind::Navigation),
@@ -644,7 +795,15 @@ impl Desktop {
                     }))
                     .children(rows.into_iter().enumerate().map(|(i, row)| {
                         let abs = window.first + i;
-                        proxy_row(abs, &row, p)
+                        let group = row.group.clone();
+                        let name = row.name.clone();
+                        proxy_row(abs, &row, p).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.select_proxy_row(&group, &name);
+                                cx.notify();
+                            }),
+                        )
                     })),
             )
     }
@@ -905,6 +1064,11 @@ impl Desktop {
     }
 
     fn render_status(&self, p: Palette) -> impl IntoElement {
+        let color = if self.status_error {
+            p.warning
+        } else {
+            p.ink_3
+        };
         div()
             .id("status-bar")
             .h(px(28.))
@@ -913,9 +1077,13 @@ impl Desktop {
             .items_center()
             .border_t_1()
             .border_color(p.stroke)
-            .bg(p.layer)
+            .bg(if self.status_error {
+                p.layer_strong
+            } else {
+                p.layer
+            })
             .text_xs()
-            .text_color(p.ink_3)
+            .text_color(color)
             .child(self.status.clone())
     }
 }
@@ -990,7 +1158,7 @@ fn proxy_header(p: Palette) -> impl IntoElement {
         .child(div().w(px(72.)).child("Delay"))
 }
 
-fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> impl IntoElement {
+fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::Stateful<gpui::Div> {
     let delay = row
         .delay_ms
         .map(|d| format!("{d} ms"))
@@ -1002,15 +1170,20 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> impl IntoEl
         None => p.ink_3,
     };
     div()
-        .id(SharedString::from(format!("proxy-{}", row.name)))
+        .id(SharedString::from(format!(
+            "proxy-{}-{}",
+            row.group, row.name
+        )))
         .flex()
         .h(px(28.))
         .px_3()
         .items_center()
         .text_sm()
+        .cursor_pointer()
         .border_b_1()
         .border_color(p.stroke)
         .when(row.selected, |el| el.bg(p.hover))
+        .hover(|el| el.bg(p.layer_strong))
         .child(
             div()
                 .w(px(48.))
@@ -1254,10 +1427,26 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
     for &page in Page::M1_PAGES {
         desktop.navigate(page);
     }
+    desktop.set_proxy_mode(ProxyMode::Global);
+    let group = desktop
+        .snapshot
+        .proxies
+        .first()
+        .map(|p| p.group.clone())
+        .unwrap_or_else(|| "Proxy".into());
+    let name = desktop
+        .snapshot
+        .proxies
+        .first()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "node".into());
+    desktop.select_proxy_row(&group, &name);
+    desktop.tray_action(TrayAction::MinimizeToTray);
     format!(
-        "headless ok page={} src={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} spark#{}",
+        "headless ok page={} src={} mode={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} spark#{} tray={}",
         desktop.page.label(),
         desktop.snapshot.active_source.as_str(),
+        desktop.snapshot.proxy_mode.as_str(),
         desktop.regions.count(RegionKind::Vitals),
         desktop.regions.count(RegionKind::Navigation),
         desktop.regions.count(RegionKind::TableBody),
@@ -1266,6 +1455,7 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         desktop.snapshot.logs.len(),
         desktop.snapshot.rules.len(),
         desktop.sparkline.last_seq,
+        desktop.tray.status_label(),
     )
 }
 
@@ -1352,5 +1542,27 @@ mod tests {
         assert_eq!(d.regions.count(RegionKind::Vitals), vitals);
         d.navigate(Page::Rules);
         assert!(!d.snapshot.rules.is_empty());
+    }
+
+    #[test]
+    fn mode_and_select_proxy_update_status() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.set_proxy_mode(ProxyMode::Direct);
+        assert_eq!(d.snapshot.proxy_mode, ProxyMode::Direct);
+        assert!(!d.status_error);
+        let g = d.snapshot.proxies[2].group.clone();
+        let n = d.snapshot.proxies[2].name.clone();
+        d.select_proxy_row(&g, &n);
+        assert!(d.snapshot.proxies.iter().any(|p| p.name == n && p.selected));
+    }
+
+    #[test]
+    fn tray_stub_minimize() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.tray_action(TrayAction::MinimizeToTray);
+        assert!(d.tray.minimized);
+        assert!(d.status.to_string().contains("stub"));
     }
 }

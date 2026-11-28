@@ -4,6 +4,7 @@
 //! P2：本地 `settings.json` 持久化；CLI > env > json > 默认。
 //! P3：`/traffic` 速率 + `/proxies`；totals 差分 fallback。
 //! P3b：`/logs` 流 + `/rules` 只读 + Home 速率环形缓冲（采样时钟）。
+//! P3c：代理模式 `PATCH /configs` · 选节点 `PUT /proxies/{group}` · 托盘 stub（壳层）。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -22,6 +23,45 @@ pub use settings::{
     open_settings_in_editor, save_settings, settings_path, AppSettings,
 };
 pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
+
+/// Mihomo 代理模式（`/configs` · `mode`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProxyMode {
+    Global,
+    #[default]
+    Rule,
+    Direct,
+}
+
+impl ProxyMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "Global",
+            Self::Rule => "Rule",
+            Self::Direct => "Direct",
+        }
+    }
+
+    /// API / YAML 小写值。
+    pub fn as_api(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Rule => "rule",
+            Self::Direct => "direct",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "global" => Some(Self::Global),
+            "rule" => Some(Self::Rule),
+            "direct" => Some(Self::Direct),
+            _ => None,
+        }
+    }
+
+    pub const ALL: [ProxyMode; 3] = [Self::Global, Self::Rule, Self::Direct];
+}
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -161,6 +201,10 @@ pub struct UiSnapshot {
     pub rules: Vec<RuleRow>,
     /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
     pub home_show_cards: bool,
+    /// 代理模式（Global / Rule / Direct）。
+    pub proxy_mode: ProxyMode,
+    /// 最近一次操作结果（选节点 / 切模式）；UI 状态条 / toast 读此字段。
+    pub last_action: Option<ActionNotice>,
     /// 生效数据面。
     pub active_source: ActiveSource,
     /// 配置意图（auto/mihomo/stub）。
@@ -170,6 +214,13 @@ pub struct UiSnapshot {
     /// 兼容旧字段：`active_source.is_stub()`。
     pub stub: bool,
     pub tick: u64,
+}
+
+/// 用户操作反馈（成功或失败）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionNotice {
+    pub ok: bool,
+    pub message: String,
 }
 
 impl Default for UiSnapshot {
@@ -194,6 +245,8 @@ impl UiSnapshot {
             logs: stub_logs(80),
             rules: stub_rules(40),
             home_show_cards: false,
+            proxy_mode: ProxyMode::Rule,
+            last_action: None,
             active_source: ActiveSource::Stub,
             configured_source: DataSourceKind::Stub,
             source_detail: "stub".into(),
@@ -372,6 +425,8 @@ struct HostInner {
     proxy_refresh_countdown: u32,
     /// 规则列表刷新节流。
     rules_refresh_countdown: u32,
+    /// 代理模式刷新节流。
+    mode_refresh_countdown: u32,
 }
 
 impl Default for Host {
@@ -481,6 +536,7 @@ impl Host {
                 fail_streak: 0,
                 proxy_refresh_countdown: 0,
                 rules_refresh_countdown: 0,
+                mode_refresh_countdown: 0,
             })),
         }
     }
@@ -542,6 +598,82 @@ impl Host {
             .unwrap_or_else(|e| e.into_inner())
             .config
             .home_show_cards
+    }
+
+    /// 切换代理模式（Mihomo `PATCH /configs`；stub 仅改本地快照）。
+    pub fn set_proxy_mode(&self, mode: ProxyMode) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.snapshot.stub || g.client.is_none() {
+            g.snapshot.proxy_mode = mode;
+            g.snapshot.last_action = Some(ActionNotice {
+                ok: true,
+                message: format!("mode → {} (stub)", mode.as_str()),
+            });
+            return Ok(());
+        }
+        let client = g
+            .client
+            .clone()
+            .ok_or_else(|| "no mihomo client".to_string())?;
+        match client.patch_mode(mode) {
+            Ok(()) => {
+                g.snapshot.proxy_mode = mode;
+                g.mode_refresh_countdown = 0;
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: true,
+                    message: format!("mode → {} (PATCH /configs)", mode.as_str()),
+                });
+                Ok(())
+            }
+            Err(e) => {
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: false,
+                    message: format!("mode 失败: {e}"),
+                });
+                Err(e)
+            }
+        }
+    }
+
+    /// 选节点（Mihomo `PUT /proxies/{group}`；stub 本地标记 selected）。
+    pub fn select_proxy(&self, group: &str, name: &str) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.snapshot.stub || g.client.is_none() {
+            apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
+            g.snapshot.last_action = Some(ActionNotice {
+                ok: true,
+                message: format!("select {group}/{name} (stub)"),
+            });
+            return Ok(());
+        }
+        let client = g
+            .client
+            .clone()
+            .ok_or_else(|| "no mihomo client".to_string())?;
+        match client.select_proxy(group, name) {
+            Ok(()) => {
+                apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
+                g.proxy_refresh_countdown = 0;
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: true,
+                    message: format!("select {group}/{name}"),
+                });
+                Ok(())
+            }
+            Err(e) => {
+                g.snapshot.last_action = Some(ActionNotice {
+                    ok: false,
+                    message: format!("选节点失败: {e}"),
+                });
+                Err(e)
+            }
+        }
+    }
+
+    /// 清除操作反馈（UI 读完后可调）。
+    pub fn clear_last_action(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.last_action = None;
     }
 
     /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。
@@ -629,6 +761,14 @@ fn restart_live_feeds(g: &mut HostInner) {
     ));
 }
 
+fn apply_local_proxy_selection(rows: &mut [ProxyRow], group: &str, name: &str) {
+    for row in rows.iter_mut() {
+        if row.group == group {
+            row.selected = row.name == name;
+        }
+    }
+}
+
 fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
     g.config.source = kind;
     g.snapshot.configured_source = kind;
@@ -636,6 +776,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
     g.fail_streak = 0;
     g.proxy_refresh_countdown = 0;
     g.rules_refresh_countdown = 0;
+    g.mode_refresh_countdown = 0;
     match kind {
         DataSourceKind::Stub => {
             stop_live_feeds(g);
@@ -771,6 +912,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
         connections_structure_changed: false,
         logs_changed,
         rules_changed: false,
+        mode_changed: false,
     }
 }
 
@@ -862,6 +1004,23 @@ fn drain_logs_feed(g: &mut HostInner) -> bool {
     if let Some(feed) = g.logs_feed.as_ref() {
         feed.drain_into(&mut g.snapshot.logs)
     } else {
+        false
+    }
+}
+
+fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
+    if g.mode_refresh_countdown == 0 {
+        g.mode_refresh_countdown = 10; // ~5s
+        match client.fetch_mode() {
+            Ok(mode) => {
+                let changed = g.snapshot.proxy_mode != mode;
+                g.snapshot.proxy_mode = mode;
+                changed
+            }
+            Err(_) => false,
+        }
+    } else {
+        g.mode_refresh_countdown = g.mode_refresh_countdown.saturating_sub(1);
         false
     }
 }
@@ -959,6 +1118,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             let (proxy_values_changed, proxy_structure_changed) =
                 refresh_proxies_if_due(g, &client);
             let rules_changed = refresh_rules_if_due(g, &client);
+            let mode_changed = refresh_mode_if_due(g, &client);
             let logs_changed = drain_logs_feed(g);
 
             TickOutcome {
@@ -969,6 +1129,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                 connections_structure_changed: structure_changed,
                 logs_changed,
                 rules_changed,
+                mode_changed,
             }
         }
         Err(e) => {
@@ -1010,6 +1171,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                                 connections_structure_changed: false,
                                 logs_changed,
                                 rules_changed: false,
+                                mode_changed: false,
                             };
                         }
                     }
@@ -1023,6 +1185,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                         connections_structure_changed: false,
                         logs_changed,
                         rules_changed: false,
+                        mode_changed: false,
                     }
                 }
                 DataSourceKind::Stub => tick_stub(g),
@@ -1042,6 +1205,8 @@ pub struct TickOutcome {
     pub connections_structure_changed: bool,
     pub logs_changed: bool,
     pub rules_changed: bool,
+    /// 代理模式变化（toolbar 刷新）。
+    pub mode_changed: bool,
 }
 
 /// 建议的采样间隔（UI 定时器用）。
@@ -1143,5 +1308,30 @@ mod tests {
         }
         assert_eq!(h.len(), RATE_HISTORY_CAP);
         assert_eq!(h.sample_seq, (RATE_HISTORY_CAP + 10) as u64);
+    }
+
+    #[test]
+    fn proxy_mode_parse_and_api() {
+        assert_eq!(ProxyMode::parse("GLOBAL"), Some(ProxyMode::Global));
+        assert_eq!(ProxyMode::parse("rule"), Some(ProxyMode::Rule));
+        assert_eq!(ProxyMode::Direct.as_api(), "direct");
+    }
+
+    #[test]
+    fn stub_set_mode_and_select_proxy() {
+        let host = Host::with_config(HostConfig::stub_only());
+        host.set_proxy_mode(ProxyMode::Global).unwrap();
+        assert_eq!(host.snapshot().proxy_mode, ProxyMode::Global);
+        assert!(host.snapshot().last_action.as_ref().unwrap().ok);
+        let group = host.snapshot().proxies[1].group.clone();
+        let name = host.snapshot().proxies[1].name.clone();
+        host.select_proxy(&group, &name).unwrap();
+        let snap = host.snapshot();
+        assert!(snap
+            .proxies
+            .iter()
+            .filter(|p| p.group == group)
+            .any(|p| p.name == name && p.selected));
+        assert!(snap.last_action.as_ref().unwrap().ok);
     }
 }
