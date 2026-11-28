@@ -14,8 +14,12 @@ pub enum Page {
 }
 
 impl Page {
-    /// M1 验收：至少三个可切换占位页。
+    /// M1 验收：至少三个可切换占位页；侧栏另含 Home（概况带，D4c）。
     pub const M1_PAGES: &'static [Page] = &[Page::Proxies, Page::Connections, Page::Settings];
+
+    /// 侧栏完整顺序（M1 可点）。
+    pub const SIDEBAR: &'static [Page] =
+        &[Page::Home, Page::Proxies, Page::Connections, Page::Settings];
 
     pub fn label(self) -> &'static str {
         match self {

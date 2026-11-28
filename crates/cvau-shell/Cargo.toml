@@ -1,6 +1,6 @@
 [package]
 name = "cvau-shell"
-description = "Clash Verge × Argus UI — Windows GPUI 壳入口（脚手架 stub）"
+description = "Clash Verge × Argus UI — Windows GPUI 壳入口（M1）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

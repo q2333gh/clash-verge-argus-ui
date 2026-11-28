@@ -2,7 +2,7 @@
 
 **Windows-only**：以 **Argus（GPUI）** 为 UI 真源，重做 Clash Verge Rev 的 Windows UI 层。
 
-本仓是 **docs + scaffold** 主仓（Rust workspace 空壳 / 计划 / agent 流程），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
+本仓是 **docs + scaffold + M1 GPUI 壳**（Rust workspace），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
 
 | | |
 |--|--|
@@ -25,20 +25,30 @@
 ```powershell
 cd X:\code\clash-verge-argus-ui
 .\scripts\fmt.ps1
-.\scripts\check.ps1      # 对齐 CI：fmt + clippy + check + test
-.\scripts\run-stub.ps1   # 跑 cvau stub（尚无真 GPUI 窗）
+.\scripts\check.ps1           # 对齐 CI：fmt + clippy + check + test
+.\scripts\run-stub.ps1        # M1：打开 GPUI 窗口
+.\scripts\run-stub.ps1 -Headless
 ```
 
 可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run`。
 
+### M1 Demo
+
+1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView）。  
+2. 侧栏切换 Home / Proxies / Connections / Settings。  
+3. 顶部概况带见 stub 上下行速率跳动；Proxies 页滚轮虚拟表。  
+4. 状态栏可观察：traffic tick 增加 vitals/table 计数，**不**因采样刷新 nav。  
+
+细节：[`agentdocs/m1-gpui-shell.md`](agentdocs/m1-gpui-shell.md)。
+
 ## 仓库布局
 
 ```
-crates/cvau-shell   # Windows 壳入口 stub（bin: cvau）
-crates/cvau-host    # UiSnapshot / 宿主骨架
-crates/cvau-ui      # nav / theme 占位（Argus 目录约定）
+crates/cvau-shell   # Windows GPUI 壳入口（bin: cvau）
+crates/cvau-host    # UiSnapshot / Host stub tick
+crates/cvau-ui      # Desktop / nav / theme / regions / tables
 docs/               # 用户可读可执行计划
-agentdocs/          # 开发迭代流程 + 分析原稿
+agentdocs/          # 开发迭代流程 + 分析原稿 + M1 说明
 scripts/            # PowerShell 门禁
 .github/workflows/  # ci · release-draft
 ```
@@ -49,6 +59,7 @@ scripts/            # PowerShell 门禁
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
 | **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→PR |
+| **[M1 GPUI 壳](agentdocs/m1-gpui-shell.md)** | 本里程碑范围与跑法 |
 | **[Agent 文档索引](agentdocs/README.md)** | agentdocs 总览 |
 | [Argus UI 体系](agentdocs/argus-ui-system.md) | 分析原稿 |
 | [Verge UI 映射](agentdocs/clash-verge-ui-map.md) | 分析原稿 |
@@ -62,5 +73,5 @@ scripts/            # PowerShell 门禁
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。脚手架可 `cargo check`；下一步见计划 §8：契约冻结 → M1 GPUI 壳。  
-引入 GPUI 时声明依赖或 `vendor/`，**勿**把 Argus / Verge 整树打进默认提交。
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1**：crates.io `gpui` 0.2.2 真窗 + 导航 + stub 流量/代理虚拟表 + Argus 语义 token + 区域失效账本。下一步：契约冻结深化 → 真接 Mihomo → 补全列表/曲线。  
+Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。

@@ -1,7 +1,7 @@
 # DEV / 迭代全自动流程
 
 > Agent 与人类共用：按本文**无脑执行**，勿跳过门禁。  
-> 仓定位：**docs + scaffold**，不是上游 `clash-verge-rev` 完整 fork。
+> 仓定位：**docs + scaffold + M1 GPUI 壳**，不是上游 `clash-verge-rev` 完整 fork。
 
 ## 0. 前置
 
@@ -25,7 +25,8 @@ cargo --version
 |------|------|
 | 格式化 | `.\scripts\fmt.ps1` 或 `just fmt` 或 `cargo fmt --all` |
 | 门禁（对齐 CI） | `.\scripts\check.ps1` 或 `just check` |
-| 跑 stub | `.\scripts\run-stub.ps1` 或 `just run` |
+| 跑 GPUI 窗 | `.\scripts\run-stub.ps1` 或 `just run` |
+| 无窗冒烟 | `.\scripts\run-stub.ps1 -Headless` 或 `cargo run -p cvau-shell -- --headless` |
 | 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
 | 仅 test | `just test` / `cargo test --workspace` |
 
@@ -65,25 +66,25 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 ### 3.3 切片优先级（摘自计划）
 
 1. 阶段 0 契约冻结 → `internal`/`agentdocs` 契约稿  
-2. 阶段 1 `UiSnapshot` 真接 Mihomo（现 stub）  
-3. **M1**：GPUI Shell + Nav + 一类实时（流量或代理表）+ Argus theme token  
+2. 阶段 1 `UiSnapshot` 真接 Mihomo（现 stub tick）  
+3. **M1（已落地）**：GPUI Shell + Nav + stub 流量/代理虚拟表 + Argus theme token — 见 [`m1-gpui-shell.md`](m1-gpui-shell.md) 
 
 ## 4. Crate / 目录约定（勿乱扩）
 
 ```
 crates/
-  cvau-shell/   # bin：Windows 壳入口（现 stub，无真 GPUI 窗）
-  cvau-host/    # lib：UiSnapshot / Mihomo 宿主
-  cvau-ui/      # lib：nav / theme 占位；后续 regions/tables/charts
+  cvau-shell/   # bin：Windows GPUI 壳（默认真窗；--headless 冒烟）
+  cvau-host/    # lib：UiSnapshot / Host::tick stub（待接 Mihomo）
+  cvau-ui/      # lib：Desktop / nav / theme / regions / tables
 vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交整树
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
-scripts/        # PowerShell 门禁 / 跑 stub
+scripts/        # PowerShell 门禁 / 跑壳
 ```
 
 - **禁止**把 `clash-verge-rev` 整仓打进本仓。  
 - **禁止**未评估许可/维护成本就 vendoring 整份 Argus。  
-- GPUI 引入方式：workspace 依赖声明或 `vendor/` + 文档说明（见计划风险表）。
+- **M1 GPUI**：workspace 依赖 crates.io `gpui` 0.2.2；Argus `gpui-pre` 补丁集仍走 `vendor/` 评估路径（见 [`m1-gpui-shell.md`](m1-gpui-shell.md)）。
 
 ## 5. 已锁定决策（实现时不得回退）
 
