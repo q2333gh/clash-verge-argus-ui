@@ -1,19 +1,22 @@
-//! GPUI UI 层：导航、主题 token、区域失效、代理/连接虚拟表、Settings 壳。
+//! GPUI UI 层：导航、主题 token、区域失效、虚拟表、Settings、迷你曲线。
 //!
 //! 目录约定（对齐 Argus，不抄业务）：
 //! - `nav` — 侧栏页面枚举
 //! - `theme` — Argus `token` / `theme.json`（D5）
 //! - `regions` — 按因失效账本
 //! - `tables` — 虚拟表窗口 / 行缓存键
+//! - `charts` — Home 迷你流量曲线（采样时钟）
 //! - `settings_page` — Settings 分组壳（D3b 外置编辑）
 //!
 //! 真源参考：`q2333gh/Argus` 的 `src-gpui/`（本仓不整仓 vendoring）。
 //! P1：侧栏与概况带读同一 `UiSnapshot` 流量字段；Connections 虚拟表。
 //! P2：Settings 持久化 + 分组壳。
 //! P3：`/traffic` 速率 + Home D4c 混合 + `/proxies` 真列表。
+//! P3b：Logs `/logs` · Rules `/rules` · Home 迷你曲线。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub mod charts;
 pub mod nav;
 pub mod regions;
 mod settings_page;
@@ -22,7 +25,10 @@ pub mod theme;
 
 use std::time::Duration;
 
-use cvau_host::{DataSourceKind, Host, TickOutcome, UiSnapshot, LIVE_TICK, STUB_TICK};
+use charts::SparklineCache;
+use cvau_host::{
+    open_settings_in_editor, DataSourceKind, Host, TickOutcome, UiSnapshot, LIVE_TICK, STUB_TICK,
+};
 use gpui::{
     div, prelude::*, px, App, Application, Bounds, Context, Entity, InteractiveElement,
     IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds,
@@ -42,6 +48,10 @@ pub struct Desktop {
     pub regions: RegionLedger,
     pub proxy_table: VirtualTableState,
     pub connection_table: VirtualTableState,
+    pub log_table: VirtualTableState,
+    pub rule_table: VirtualTableState,
+    /// 迷你曲线缓存：仅采样序号变化时重建。
+    pub sparkline: SparklineCache,
     /// 最近一次失效摘要（状态栏演示用）。
     pub status: SharedString,
 }
@@ -50,6 +60,8 @@ impl Desktop {
     pub fn new(host: Host) -> Self {
         let snapshot = host.snapshot();
         let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Dark);
+        let mut sparkline = SparklineCache::default();
+        sparkline.sync(&snapshot.rate_history);
         Self {
             page: Page::Home,
             theme,
@@ -58,6 +70,9 @@ impl Desktop {
             regions: RegionLedger::new(),
             proxy_table: VirtualTableState::default(),
             connection_table: VirtualTableState::default(),
+            log_table: VirtualTableState::default(),
+            rule_table: VirtualTableState::default(),
+            sparkline,
             status: "ready".into(),
         }
     }
@@ -82,14 +97,18 @@ impl Desktop {
     pub fn apply_host_tick(&mut self) -> TickOutcome {
         let outcome = self.host.tick();
         self.snapshot = self.host.snapshot();
+        // 采样时钟：仅 sample_seq 变化才重建 sparkline 字符串。
+        let _ = self.sparkline.sync(&self.snapshot.rate_history);
         self.regions.apply_tick(&outcome);
         self.status = format!(
-            "tick #{} · {} | ↑{} ↓{} B/s · {} conns | vitals={} table={} nav={}",
+            "tick #{} · {} | ↑{} ↓{} B/s · {} conns · {} logs · {} rules | vitals={} table={} nav={}",
             self.snapshot.tick,
             self.snapshot.active_source.as_str(),
             self.snapshot.up_rate,
             self.snapshot.down_rate,
             self.snapshot.connections.len(),
+            self.snapshot.logs.len(),
+            self.snapshot.rules.len(),
             self.regions.count(RegionKind::Vitals),
             self.regions.count(RegionKind::TableBody),
             self.regions.count(RegionKind::Navigation),
@@ -380,6 +399,8 @@ impl Desktop {
                 Page::Home => self.render_home(p).into_any_element(),
                 Page::Proxies => self.render_proxies(p, cx).into_any_element(),
                 Page::Connections => self.render_connections(p, cx).into_any_element(),
+                Page::Rules => self.render_rules(p, cx).into_any_element(),
+                Page::Logs => self.render_logs(p, cx).into_any_element(),
                 Page::Settings => self.render_settings(p, cx).into_any_element(),
                 other => placeholder_page(other.label(), "未在侧栏暴露", p).into_any_element(),
             })
@@ -479,12 +500,14 @@ impl Desktop {
                         )),
                 )
             })
+            // 迷你流量曲线（采样时钟 + 缓冲；无 WS 时用 stub/totals-delta 采样）
+            .child(self.render_mini_traffic_chart(p))
             // 主工作区
             .child(
                 div()
                     .id("home-workspace")
                     .flex_1()
-                    .min_h(px(120.))
+                    .min_h(px(80.))
                     .p_3()
                     .rounded_md()
                     .border_1()
@@ -502,15 +525,63 @@ impl Desktop {
                     )
                     .child(
                         div().text_sm().text_color(p.ink_2).child(
-                            "概况数字带 + 本区为默认 D4c；侧栏/顶栏 vitals 读同一快照。卡片区可在 Settings → 外观 开关。",
+                            "概况数字 + 迷你曲线 + 本区为默认 D4c；曲线仅采样时钟重建。卡片区 Settings → 外观。",
                         ),
                     )
                     .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "tick={} · cards={} · {}",
+                        "tick={} · cards={} · spark#{} · {}",
                         self.snapshot.tick,
                         if show_cards { "on" } else { "off" },
+                        self.sparkline.last_seq,
                         self.snapshot.source_detail
                     ))),
+            )
+    }
+
+    /// Argus 取向迷你曲线：读 `rate_history`；字符串来自采样缓存。
+    fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
+        div()
+            .id("home-mini-traffic")
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.layer_strong)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .child("Traffic · 采样曲线"),
+                    )
+                    .child(div().text_xs().text_color(p.ink_3).child(format!(
+                        "seq={} · n={} · rate={} · 帧不重绘 path",
+                        self.sparkline.last_seq,
+                        self.snapshot.rate_history.len(),
+                        self.snapshot.rate_source.as_str()
+                    ))),
+            )
+            .child(
+                div()
+                    .font_family("Cascadia Mono")
+                    .text_sm()
+                    .text_color(p.upload)
+                    .child(format!("↑ {}", self.sparkline.up)),
+            )
+            .child(
+                div()
+                    .font_family("Cascadia Mono")
+                    .text_sm()
+                    .text_color(p.download)
+                    .child(format!("↓ {}", self.sparkline.down)),
             )
     }
 
@@ -642,6 +713,193 @@ impl Desktop {
                     .children(rows.into_iter().enumerate().map(|(i, row)| {
                         let abs = window.first + i;
                         connection_row(abs, &row, p)
+                    })),
+            )
+    }
+
+    fn render_logs(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.snapshot.logs.len();
+        let window = self.log_table.window(total);
+        let rows: Vec<_> = self
+            .snapshot
+            .logs
+            .get(window.first..window.end())
+            .unwrap_or(&[])
+            .to_vec();
+        let src = if self.snapshot.stub {
+            "stub"
+        } else {
+            "mihomo /logs"
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Logs"),
+                    )
+                    .child(div().text_xs().text_color(p.ink_3).child(format!(
+                        "virtual {}–{} / {} · {} · 按因刷新",
+                        window.first.saturating_add(1).min(total.max(1)),
+                        window.end(),
+                        total,
+                        src
+                    ))),
+            )
+            .child(log_header(p))
+            .child(
+                div()
+                    .id("region-table-body-logs")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .rounded_md()
+                    .bg(p.layer)
+                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+                        let pixel_delta = event.delta.pixel_delta(px(this.log_table.row_height));
+                        let dy: f32 = -f32::from(pixel_delta.y);
+                        this.log_table.scroll_by(dy, this.snapshot.logs.len());
+                        this.regions.invalidate(RegionKind::TableBody, "scroll");
+                        this.status = format!(
+                            "scroll logs · table={} vitals={}",
+                            this.regions.count(RegionKind::TableBody),
+                            this.regions.count(RegionKind::Vitals),
+                        )
+                        .into();
+                        cx.notify();
+                    }))
+                    .children(rows.into_iter().enumerate().map(|(i, row)| {
+                        let abs = window.first + i;
+                        log_row(abs, &row, p)
+                    })),
+            )
+    }
+
+    fn render_rules(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.snapshot.rules.len();
+        let window = self.rule_table.window(total);
+        let rows: Vec<_> = self
+            .snapshot
+            .rules
+            .get(window.first..window.end())
+            .unwrap_or(&[])
+            .to_vec();
+        let src = if self.snapshot.stub {
+            "stub"
+        } else {
+            "GET /rules"
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Rules · 只读"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(p.ink_3).child(format!(
+                                "virtual {}–{} / {} · {}",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total,
+                                src
+                            )))
+                            .child(
+                                div()
+                                    .id("btn-rules-external-edit")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(p.hover)
+                                    .border_1()
+                                    .border_color(p.stroke)
+                                    .text_xs()
+                                    .text_color(p.ink)
+                                    .child("外置编辑 D3b")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            match open_settings_in_editor() {
+                                                Ok(path) => {
+                                                    this.status = format!(
+                                                        "D3b 已打开外置编辑器 · {}",
+                                                        path.display()
+                                                    )
+                                                    .into();
+                                                }
+                                                Err(e) => {
+                                                    this.status =
+                                                        format!("D3b 打开失败: {e}").into();
+                                                }
+                                            }
+                                            this.regions
+                                                .invalidate(RegionKind::Page, "external_edit");
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.ink_3)
+                    .child("列表只读 · 规则 YAML 编辑走 Settings/配置外置编辑器（D3b）"),
+            )
+            .child(rule_header(p))
+            .child(
+                div()
+                    .id("region-table-body-rules")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .rounded_md()
+                    .bg(p.layer)
+                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+                        let pixel_delta = event.delta.pixel_delta(px(this.rule_table.row_height));
+                        let dy: f32 = -f32::from(pixel_delta.y);
+                        this.rule_table.scroll_by(dy, this.snapshot.rules.len());
+                        this.regions.invalidate(RegionKind::TableBody, "scroll");
+                        this.status = format!(
+                            "scroll rules · table={} vitals={}",
+                            this.regions.count(RegionKind::TableBody),
+                            this.regions.count(RegionKind::Vitals),
+                        )
+                        .into();
+                        cx.notify();
+                    }))
+                    .children(rows.into_iter().enumerate().map(|(i, row)| {
+                        let abs = window.first + i;
+                        rule_row(abs, &row, p)
                     })),
             )
     }
@@ -839,6 +1097,98 @@ fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> i
         )
 }
 
+fn log_header(p: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_xs()
+        .text_color(p.ink_3)
+        .border_1()
+        .border_color(p.stroke)
+        .rounded_md()
+        .bg(p.layer_strong)
+        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(72.)).child("Level"))
+        .child(div().flex_1().child("Message"))
+}
+
+fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElement {
+    let level_color = match row.level.as_str() {
+        "error" => p.danger,
+        "warning" => p.warning,
+        "debug" => p.ink_3,
+        _ => p.upload,
+    };
+    div()
+        .id(SharedString::from(format!("log-{}", row.id)))
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_sm()
+        .border_b_1()
+        .border_color(p.stroke)
+        .child(
+            div()
+                .w(px(40.))
+                .text_color(p.ink_3)
+                .child(format!("{index}")),
+        )
+        .child(
+            div()
+                .w(px(72.))
+                .text_color(level_color)
+                .child(row.level.clone()),
+        )
+        .child(div().flex_1().text_color(p.ink).child(row.message.clone()))
+}
+
+fn rule_header(p: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_xs()
+        .text_color(p.ink_3)
+        .border_1()
+        .border_color(p.stroke)
+        .rounded_md()
+        .bg(p.layer_strong)
+        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(96.)).child("Type"))
+        .child(div().flex_1().child("Payload"))
+        .child(div().w(px(100.)).child("Proxy"))
+}
+
+fn rule_row(index: usize, row: &cvau_host::RuleRow, p: Palette) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("rule-{}", row.id)))
+        .flex()
+        .h(px(28.))
+        .px_3()
+        .items_center()
+        .text_sm()
+        .border_b_1()
+        .border_color(p.stroke)
+        .child(
+            div()
+                .w(px(40.))
+                .text_color(p.ink_3)
+                .child(format!("{index}")),
+        )
+        .child(div().w(px(96.)).text_color(p.accent).child(row.typ.clone()))
+        .child(div().flex_1().child(row.payload.clone()))
+        .child(
+            div()
+                .w(px(100.))
+                .text_color(p.ink_2)
+                .child(row.proxy.clone()),
+        )
+}
+
 fn placeholder_page(title: &str, blurb: &str, p: Palette) -> impl IntoElement {
     div()
         .flex()
@@ -905,7 +1255,7 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         desktop.navigate(page);
     }
     format!(
-        "headless ok page={} src={} vitals={} nav={} table={} up_rate={} conns={}",
+        "headless ok page={} src={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} spark#{}",
         desktop.page.label(),
         desktop.snapshot.active_source.as_str(),
         desktop.regions.count(RegionKind::Vitals),
@@ -913,6 +1263,9 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         desktop.regions.count(RegionKind::TableBody),
         desktop.snapshot.up_rate,
         desktop.snapshot.connections.len(),
+        desktop.snapshot.logs.len(),
+        desktop.snapshot.rules.len(),
+        desktop.sparkline.last_seq,
     )
 }
 
@@ -976,5 +1329,28 @@ mod tests {
         assert!(d.snapshot.home_show_cards);
         d.toggle_home_cards(false);
         assert!(!d.snapshot.home_show_cards);
+    }
+
+    #[test]
+    fn sparkline_advances_with_tick() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        let before = d.sparkline.last_seq;
+        d.apply_host_tick();
+        assert!(d.sparkline.last_seq > before);
+        assert!(!d.sparkline.down.is_empty());
+    }
+
+    #[test]
+    fn logs_and_rules_pages_scroll_isolate() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.navigate(Page::Logs);
+        let vitals = d.regions.count(RegionKind::Vitals);
+        d.log_table.scroll_by(40.0, d.snapshot.logs.len());
+        d.regions.invalidate(RegionKind::TableBody, "scroll");
+        assert_eq!(d.regions.count(RegionKind::Vitals), vitals);
+        d.navigate(Page::Rules);
+        assert!(!d.snapshot.rules.is_empty());
     }
 }

@@ -67,13 +67,17 @@ impl RegionLedger {
     ///
     /// - traffic → Vitals（侧栏迷你速率与概况带读同一 `UiSnapshot`，无第二路订阅；
     ///   账本仍只记 Vitals，避免 traffic 误伤 Navigation）
-    /// - proxy / connections 行值 → TableBody
+    /// - proxy / connections / logs / rules 行值 → TableBody
     /// - 结构变化 → Page
     pub fn apply_tick(&mut self, outcome: &TickOutcome) {
         if outcome.traffic_changed {
             self.invalidate(RegionKind::Vitals, "traffic");
         }
-        if outcome.proxy_values_changed || outcome.connections_values_changed {
+        if outcome.proxy_values_changed
+            || outcome.connections_values_changed
+            || outcome.logs_changed
+            || outcome.rules_changed
+        {
             self.invalidate(RegionKind::TableBody, "row_values");
         }
         if outcome.proxy_structure_changed || outcome.connections_structure_changed {
@@ -102,6 +106,8 @@ mod tests {
             proxy_structure_changed: false,
             connections_values_changed: true,
             connections_structure_changed: false,
+            logs_changed: false,
+            rules_changed: false,
         });
         assert!(ledger.count(RegionKind::Vitals) >= 1);
         assert!(ledger.count(RegionKind::TableBody) >= 1);
@@ -118,9 +124,28 @@ mod tests {
             proxy_structure_changed: false,
             connections_values_changed: true,
             connections_structure_changed: true,
+            logs_changed: false,
+            rules_changed: false,
         });
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert!(ledger.count(RegionKind::Page) >= 1);
         assert_eq!(ledger.count(RegionKind::Vitals), 0);
+    }
+
+    #[test]
+    fn logs_or_rules_invalidate_table_only() {
+        let mut ledger = RegionLedger::new();
+        ledger.apply_tick(&TickOutcome {
+            traffic_changed: false,
+            proxy_values_changed: false,
+            proxy_structure_changed: false,
+            connections_values_changed: false,
+            connections_structure_changed: false,
+            logs_changed: true,
+            rules_changed: true,
+        });
+        assert!(ledger.count(RegionKind::TableBody) >= 1);
+        assert_eq!(ledger.count(RegionKind::Vitals), 0);
+        assert_eq!(ledger.count(RegionKind::Navigation), 0);
     }
 }

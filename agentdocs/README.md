@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |------|------|
 | **[dev-loop.md](dev-loop.md)** | 本地开发、CI 门禁、迭代循环（计划→实现→检查→合 main）、crate 约定、决策表 |
+| **[p3b-logs-rules-curve.md](p3b-logs-rules-curve.md)** | P3b：`/logs` · `/rules` 只读 · Home 迷你流量曲线 |
 | **[p3-traffic-home-proxies.md](p3-traffic-home-proxies.md)** | P3：`/traffic` 速率 · Home D4c · `/proxies` 真列表 |
 | **[p2-settings-shell.md](p2-settings-shell.md)** | P2：Settings 分组壳 / settings.json / CLI·env 优先级 / D3b |
 | **[p1-realtime-data.md](p1-realtime-data.md)** | P1：Mihomo 真源 / fallback / Connections 虚拟表 / 配置 |
