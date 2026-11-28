@@ -89,6 +89,8 @@ pub struct HostConfig {
     pub mihomo_secret: Option<String>,
     /// 外观 theme 字符串（与 `AppSettings.theme` 一致）；UI 解析为 ThemeMode。
     pub theme: String,
+    /// D4c：Home 简单卡片区开关。
+    pub home_show_cards: bool,
     /// 合并后各字段来源（诊断）。
     pub layer_source: ConfigLayer,
     pub layer_url: ConfigLayer,
@@ -109,6 +111,7 @@ impl HostConfig {
             mihomo_url: "http://127.0.0.1:9090".into(),
             mihomo_secret: None,
             theme: "dark".into(),
+            home_show_cards: false,
             layer_source: ConfigLayer::Default,
             layer_url: ConfigLayer::Default,
             layer_secret: ConfigLayer::Default,
@@ -158,6 +161,7 @@ impl HostConfig {
             cfg.mihomo_url = file.mihomo_url.clone();
             cfg.mihomo_secret = file.mihomo_secret.clone();
             cfg.theme = file.theme.clone();
+            cfg.home_show_cards = file.home_show_cards;
             layer_source = ConfigLayer::SettingsFile;
             layer_url = ConfigLayer::SettingsFile;
             layer_secret = if file.mihomo_secret.is_some() {
@@ -286,6 +290,7 @@ impl HostConfig {
             data_source: self.source.as_str().to_string(),
             mihomo_url: self.mihomo_url.clone(),
             mihomo_secret: self.mihomo_secret.clone(),
+            home_show_cards: self.home_show_cards,
         }
     }
 }
@@ -328,6 +333,7 @@ mod tests {
             data_source: "stub".into(),
             mihomo_url: "http://127.0.0.1:1".into(),
             mihomo_secret: Some("from-file".into()),
+            home_show_cards: true,
         };
         let args = vec![
             "cvau".into(),

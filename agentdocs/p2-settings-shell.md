@@ -35,9 +35,12 @@ CLI  (--stub / --data-source / --mihomo-url / --mihomo-secret / --theme)
   "theme": "dark",
   "data_source": "auto",
   "mihomo_url": "http://127.0.0.1:9090",
-  "mihomo_secret": null
+  "mihomo_secret": null,
+  "home_show_cards": false
 }
 ```
+
+`home_show_cards`（P3 / D4c）：默认关；Settings → 外观可切换。详见 [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md)。
 
 路径：`cvau_host::settings_path()` → `%LOCALAPPDATA%\clash-verge-argus-ui\settings.json`。
 

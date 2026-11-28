@@ -81,7 +81,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿再继续�
 2. **M1（已落地）**：GPUI Shell + Nav + stub 流量/代理虚拟表 + Argus theme token — [`m1-gpui-shell.md`](m1-gpui-shell.md)  
 3. **P1（已落地）**：真 Mihomo `/connections` + fallback/stub 可切换；Connections 虚拟表；侧栏与概况带同源 — [`p1-realtime-data.md`](p1-realtime-data.md)  
 4. **P2（已落地）**：Settings 分组壳 + `settings.json` 持久化 + D3b 外置编辑 — [`p2-settings-shell.md`](p2-settings-shell.md)  
-5. 下一步：Logs / 代理真源 / 流量曲线 / Home 高级卡片（D4） / Profiles
+5. **P3（已落地）**：`/traffic` 实时速率 + totals 差分 fallback；Home D4c 混合；`/proxies` 真列表 — [`p3-traffic-home-proxies.md`](p3-traffic-home-proxies.md)  
+6. 下一步：Logs / 流量曲线 / Profiles / Rules
 
 ## 4. Crate / 目录约定（勿乱扩）
 

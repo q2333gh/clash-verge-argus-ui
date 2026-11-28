@@ -5,11 +5,12 @@
 //! - `theme` — Argus `token` / `theme.json`（D5）
 //! - `regions` — 按因失效账本
 //! - `tables` — 虚拟表窗口 / 行缓存键
-//! - `settings_page` — P2 Settings 分组壳（D3b 外置编辑）
+//! - `settings_page` — Settings 分组壳（D3b 外置编辑）
 //!
 //! 真源参考：`q2333gh/Argus` 的 `src-gpui/`（本仓不整仓 vendoring）。
 //! P1：侧栏与概况带读同一 `UiSnapshot` 流量字段；Connections 虚拟表。
 //! P2：Settings 持久化 + 分组壳。
+//! P3：`/traffic` 速率 + Home D4c 混合 + `/proxies` 真列表。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -360,11 +361,12 @@ impl Desktop {
                     ))),
             )
             .child(div().flex_1().text_xs().text_color(p.ink_3).child(format!(
-                "regions: vitals×{} table×{} nav×{} · src={}",
+                "regions: vitals×{} table×{} nav×{} · src={} · rate={}",
                 self.regions.count(RegionKind::Vitals),
                 self.regions.count(RegionKind::TableBody),
                 self.regions.count(RegionKind::Navigation),
                 self.snapshot.active_source.as_str(),
+                self.snapshot.rate_source.as_str(),
             )))
     }
 
@@ -384,28 +386,132 @@ impl Desktop {
     }
 
     fn render_home(&self, p: Palette) -> impl IntoElement {
+        let up = Self::format_rate(self.snapshot.up_rate);
+        let down = Self::format_rate(self.snapshot.down_rate);
+        let show_cards = self.snapshot.home_show_cards;
+
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .size_full()
             .child(
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child("Home · 混合概况（D4c）"),
             )
+            // Argus 式概况数字带（与顶栏 vitals 同源字段，放大主工作区入口）
             .child(
-                div().text_sm().text_color(p.ink_2).child(
-                    "概况带与侧栏迷你速率读同一 UiSnapshot；工具栏可 cycle auto/mihomo/stub。",
-                ),
+                div()
+                    .id("home-overview-strip")
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer_strong)
+                    .child(home_stat("↑ Upload", &up, p.upload, p))
+                    .child(home_stat("↓ Download", &down, p.download, p))
+                    .child(home_stat(
+                        "Connections",
+                        &format!("{}", self.snapshot.connections.len()),
+                        p.accent,
+                        p,
+                    ))
+                    .child(home_stat(
+                        "Proxies",
+                        &format!("{}", self.snapshot.proxies.len()),
+                        p.ink_2,
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.ink_3)
+                                    .child(format!(
+                                        "rate={} · {}",
+                                        self.snapshot.rate_source.as_str(),
+                                        self.snapshot.active_source.as_str()
+                                    )),
+                            )
+                            .child(
+                                div().text_xs().text_color(p.ink_3).child(format!(
+                                    "Σ ↑{} ↓{}",
+                                    Self::format_bytes(self.snapshot.traffic_up),
+                                    Self::format_bytes(self.snapshot.traffic_down)
+                                )),
+                            ),
+                    ),
             )
-            .child(div().text_xs().text_color(p.ink_3).child(format!(
-                "proxies={} · connections={} · {} · tick={}",
-                self.snapshot.proxies.len(),
-                self.snapshot.connections.len(),
-                self.snapshot.source_detail,
-                self.snapshot.tick
-            )))
+            // 可选简单卡片区（Settings 开关）
+            .when(show_cards, |el| {
+                el.child(
+                    div()
+                        .id("home-cards")
+                        .flex()
+                        .gap_3()
+                        .child(home_card(
+                            "Traffic",
+                            &format!("↑{up} · ↓{down}"),
+                            "同源 UiSnapshot",
+                            p,
+                        ))
+                        .child(home_card(
+                            "Active",
+                            self.snapshot.active_source.as_str(),
+                            &self.snapshot.source_detail,
+                            p,
+                        ))
+                        .child(home_card(
+                            "Memory",
+                            &Self::format_bytes(self.snapshot.memory_bytes),
+                            "stub/后续 /memory",
+                            p,
+                        )),
+                )
+            })
+            // 主工作区
+            .child(
+                div()
+                    .id("home-workspace")
+                    .flex_1()
+                    .min_h(px(120.))
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .child("主工作区"),
+                    )
+                    .child(
+                        div().text_sm().text_color(p.ink_2).child(
+                            "概况数字带 + 本区为默认 D4c；侧栏/顶栏 vitals 读同一快照。卡片区可在 Settings → 外观 开关。",
+                        ),
+                    )
+                    .child(div().text_xs().text_color(p.ink_3).child(format!(
+                        "tick={} · cards={} · {}",
+                        self.snapshot.tick,
+                        if show_cards { "on" } else { "off" },
+                        self.snapshot.source_detail
+                    ))),
+            )
     }
 
     fn render_proxies(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -568,6 +674,44 @@ fn vital_chip(label: &str, value: &str, color: gpui::Rgba, p: Palette) -> impl I
                 .text_color(color)
                 .child(value.to_string()),
         )
+}
+
+fn home_stat(label: &str, value: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w(px(96.))
+        .child(div().text_xs().text_color(p.ink_3).child(label.to_string()))
+        .child(
+            div()
+                .text_lg()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(value.to_string()),
+        )
+}
+
+fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoElement {
+    div()
+        .flex_1()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.layer_strong)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().text_xs().text_color(p.ink_3).child(title.to_string()))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child(value.to_string()),
+        )
+        .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
 fn proxy_header(p: Palette) -> impl IntoElement {
@@ -821,5 +965,16 @@ mod tests {
         d.cycle_theme(false);
         assert_ne!(d.theme, before);
         assert_eq!(d.host.config().theme, d.theme.as_str());
+    }
+
+    #[test]
+    fn home_cards_toggle_updates_snapshot() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        assert!(!d.snapshot.home_show_cards);
+        d.toggle_home_cards(false);
+        assert!(d.snapshot.home_show_cards);
+        d.toggle_home_cards(false);
+        assert!(!d.snapshot.home_show_cards);
     }
 }

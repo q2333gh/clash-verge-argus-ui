@@ -1,9 +1,16 @@
-//! Mihomo external-controller HTTP 客户端（P1：`/connections` 拉连接与累计流量）。
+//! Mihomo external-controller HTTP 客户端。
 //!
-//! `/traffic` 为 WebSocket；本切片用 `/connections` 的 uploadTotal/downloadTotal
-//! 差分得到速率，避免再引入 WS 依赖。契约对齐上游 Clash Meta / Mihomo REST。
+//! - `/connections`：连接表 + 累计流量（totals 差分作速率 fallback）
+//! - `/proxies`：代理/策略组列表（失败则 Host 侧 stub）
+//! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
+//!
+//! 契约对齐上游 Clash Meta / Mihomo REST。
+
+use std::collections::HashMap;
 
 use serde::Deserialize;
+
+use crate::ProxyRow;
 
 /// Mihomo 连接列表响应（字段子集）。
 #[derive(Debug, Clone, Deserialize)]
@@ -112,6 +119,98 @@ impl MihomoClient {
             .map_err(|e| format!("connections read: {e}"))?;
         serde_json::from_str(&body).map_err(|e| format!("connections json: {e}"))
     }
+
+    /// `GET /proxies`。
+    pub fn fetch_proxies(&self) -> Result<ProxiesPayload, String> {
+        let url = format!("{}/proxies", self.base);
+        let req = self.apply_auth(self.agent().get(&url));
+        let body = req
+            .call()
+            .map_err(|e| format!("GET {url}: {e}"))?
+            .into_string()
+            .map_err(|e| format!("proxies read: {e}"))?;
+        serde_json::from_str(&body).map_err(|e| format!("proxies json: {e}"))
+    }
+}
+
+/// `GET /proxies` 响应（字段子集）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProxiesPayload {
+    #[serde(default)]
+    pub proxies: HashMap<String, ProxyInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProxyInfo {
+    #[serde(default, rename = "type")]
+    pub typ: String,
+    #[serde(default)]
+    pub now: Option<String>,
+    #[serde(default)]
+    pub all: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<DelayHistory>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DelayHistory {
+    #[serde(default)]
+    pub delay: u32,
+}
+
+fn is_group_type(typ: &str) -> bool {
+    matches!(
+        typ,
+        "Selector" | "URLTest" | "Fallback" | "LoadBalance" | "Relay"
+    )
+}
+
+fn latest_delay(info: &ProxyInfo) -> Option<u32> {
+    info.history
+        .last()
+        .and_then(|h| if h.delay == 0 { None } else { Some(h.delay) })
+}
+
+/// 把 Mihomo proxies map 展平为虚拟表行（策略组成员优先；空则列 leaf）。
+pub fn map_proxies(payload: &ProxiesPayload) -> Vec<ProxyRow> {
+    let mut rows = Vec::new();
+    let mut groups: Vec<_> = payload
+        .proxies
+        .iter()
+        .filter(|(_, info)| is_group_type(&info.typ) && !info.all.is_empty())
+        .collect();
+    groups.sort_by(|a, b| a.0.cmp(b.0));
+
+    for (group_name, info) in groups {
+        for member in &info.all {
+            let delay = payload.proxies.get(member).and_then(latest_delay);
+            let selected = info.now.as_deref() == Some(member.as_str());
+            rows.push(ProxyRow {
+                name: member.clone(),
+                group: group_name.clone(),
+                delay_ms: delay,
+                selected,
+            });
+        }
+    }
+
+    if rows.is_empty() {
+        let mut leaves: Vec<_> = payload
+            .proxies
+            .iter()
+            .filter(|(_, info)| !is_group_type(&info.typ))
+            .collect();
+        leaves.sort_by(|a, b| a.0.cmp(b.0));
+        for (name, info) in leaves {
+            rows.push(ProxyRow {
+                name: name.clone(),
+                group: info.typ.clone(),
+                delay_ms: latest_delay(info),
+                selected: false,
+            });
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -146,5 +245,36 @@ mod tests {
             p.connections[0].chains.last().map(String::as_str),
             Some("node-1")
         );
+    }
+
+    #[test]
+    fn map_proxies_from_selector_group() {
+        let raw = r#"{
+            "proxies": {
+                "Proxy": {
+                    "type": "Selector",
+                    "now": "node-a",
+                    "all": ["node-a", "node-b"],
+                    "history": []
+                },
+                "node-a": {
+                    "type": "Shadowsocks",
+                    "history": [{"delay": 42}]
+                },
+                "node-b": {
+                    "type": "Shadowsocks",
+                    "history": [{"delay": 0}]
+                }
+            }
+        }"#;
+        let p: ProxiesPayload = serde_json::from_str(raw).unwrap();
+        let rows = map_proxies(&p);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "node-a");
+        assert_eq!(rows[0].group, "Proxy");
+        assert!(rows[0].selected);
+        assert_eq!(rows[0].delay_ms, Some(42));
+        assert_eq!(rows[1].delay_ms, None);
+        assert!(!rows[1].selected);
     }
 }

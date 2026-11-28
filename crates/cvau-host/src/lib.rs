@@ -2,6 +2,7 @@
 //!
 //! P1：流量/连接优先接真 Mihomo REST；不可用则清晰 fallback + 可切换 stub。
 //! P2：本地 `settings.json` 持久化；CLI > env > json > 默认。
+//! P3 切片：`/traffic` 实时速率（HTTP 流 ≡ WS）+ `/proxies` 真列表；totals 差分 fallback。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -9,6 +10,7 @@
 mod config;
 mod mihomo;
 mod settings;
+mod traffic;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use mihomo::MihomoClient;
@@ -16,11 +18,12 @@ pub use settings::{
     config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
     open_settings_in_editor, save_settings, settings_path, AppSettings,
 };
+pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mihomo::ConnectionsPayload;
+use mihomo::{map_proxies, ConnectionsPayload};
 
 /// 代理行（stub / 后续真 proxies DTO）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +47,27 @@ pub struct ConnectionRow {
     pub download: u64,
 }
 
+/// 速率来源（概况带 / 诊断用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RateSource {
+    /// Mihomo `/traffic` 推送（HTTP 流或 WS，同 schema）。
+    TrafficStream,
+    /// `/connections` uploadTotal/downloadTotal 差分。
+    TotalsDelta,
+    #[default]
+    Stub,
+}
+
+impl RateSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TrafficStream => "traffic",
+            Self::TotalsDelta => "totals-delta",
+            Self::Stub => "stub",
+        }
+    }
+}
+
 /// 宿主侧 UI 快照（流量 / 连接 / 代理等）——侧栏与概况带读同一份。
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiSnapshot {
@@ -52,9 +76,12 @@ pub struct UiSnapshot {
     /// 瞬时速率（字节/秒），概况带与侧栏共用。
     pub up_rate: u64,
     pub down_rate: u64,
+    pub rate_source: RateSource,
     pub memory_bytes: u64,
     pub proxies: Vec<ProxyRow>,
     pub connections: Vec<ConnectionRow>,
+    /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
+    pub home_show_cards: bool,
     /// 生效数据面。
     pub active_source: ActiveSource,
     /// 配置意图（auto/mihomo/stub）。
@@ -80,9 +107,11 @@ impl UiSnapshot {
             traffic_down: 0,
             up_rate: 0,
             down_rate: 0,
+            rate_source: RateSource::Stub,
             memory_bytes: 64 * 1024 * 1024,
             proxies: stub_proxies(48),
             connections: stub_connections(64),
+            home_show_cards: false,
             active_source: ActiveSource::Stub,
             configured_source: DataSourceKind::Stub,
             source_detail: "stub".into(),
@@ -193,17 +222,21 @@ pub struct Host {
 struct HostInner {
     config: HostConfig,
     client: Option<MihomoClient>,
+    /// `/traffic` 后台订阅；stub 时为 None。
+    traffic_feed: Option<TrafficFeed>,
     snapshot: UiSnapshot,
     started: Instant,
     last_up: u64,
     last_down: u64,
     last_sample: Instant,
-    /// Mihomo 累计字节（用于差分速率）。
+    /// Mihomo 累计字节（用于差分速率 fallback）。
     mihomo_last_up: Option<u64>,
     mihomo_last_down: Option<u64>,
     mihomo_last_at: Option<Instant>,
     /// 连续失败次数（auto 用）。
     fail_streak: u32,
+    /// 代理列表刷新节流（每 N tick）。
+    proxy_refresh_countdown: u32,
 }
 
 impl Default for Host {
@@ -228,6 +261,7 @@ impl Host {
 
         let mut snapshot = UiSnapshot::placeholder();
         snapshot.configured_source = config.source;
+        snapshot.home_show_cards = config.home_show_cards;
         snapshot.active_source = match config.source {
             DataSourceKind::Stub => ActiveSource::Stub,
             DataSourceKind::Mihomo => ActiveSource::Mihomo,
@@ -240,6 +274,8 @@ impl Host {
             DataSourceKind::Auto => format!("auto → try {}", config.mihomo_url),
         };
 
+        let mut traffic_feed = None;
+
         // Auto/Mihomo：启动时轻量探活，失败则立即标明 fallback（Auto）或错误（Mihomo）。
         if let Some(ref c) = client {
             match c.probe() {
@@ -249,6 +285,10 @@ impl Host {
                     snapshot.stub = false;
                     snapshot.source_detail = format!("mihomo {} · {ver}", c.base());
                     snapshot.connections.clear();
+                    traffic_feed = Some(TrafficFeed::start(
+                        config.mihomo_url.clone(),
+                        config.mihomo_secret.clone(),
+                    ));
                 }
                 Err(e) => match config.source {
                     DataSourceKind::Auto => {
@@ -263,6 +303,10 @@ impl Host {
                         snapshot.source_detail = format!("mihomo ERROR · {}: {e}", c.base());
                         snapshot.connections.clear();
                         snapshot.proxies.clear();
+                        traffic_feed = Some(TrafficFeed::start(
+                            config.mihomo_url.clone(),
+                            config.mihomo_secret.clone(),
+                        ));
                     }
                     DataSourceKind::Stub => {}
                 },
@@ -274,6 +318,7 @@ impl Host {
             inner: Arc::new(Mutex::new(HostInner {
                 config,
                 client,
+                traffic_feed,
                 snapshot,
                 started: now,
                 last_up: 0,
@@ -283,6 +328,7 @@ impl Host {
                 mihomo_last_down: None,
                 mihomo_last_at: None,
                 fail_streak: 0,
+                proxy_refresh_countdown: 0,
             })),
         }
     }
@@ -318,6 +364,8 @@ impl Host {
         g.config.mihomo_url = settings.mihomo_url.clone();
         g.config.mihomo_secret = settings.mihomo_secret.clone();
         g.config.theme = settings.theme.clone();
+        g.config.home_show_cards = settings.home_show_cards;
+        g.snapshot.home_show_cards = settings.home_show_cards;
         g.config.layer_url = ConfigLayer::SettingsFile;
         g.config.layer_secret = if settings.mihomo_secret.is_some() {
             ConfigLayer::SettingsFile
@@ -327,6 +375,21 @@ impl Host {
         g.config.layer_theme = ConfigLayer::SettingsFile;
         apply_source_kind(&mut g, settings.data_source_kind());
         g.config.layer_source = ConfigLayer::SettingsFile;
+    }
+
+    /// D4c：切换 Home 简单卡片区；不自动落盘。
+    pub fn set_home_show_cards(&self, show: bool) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.home_show_cards = show;
+        g.snapshot.home_show_cards = show;
+    }
+
+    pub fn home_show_cards(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .home_show_cards
     }
 
     /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。
@@ -384,15 +447,33 @@ impl Host {
     }
 }
 
+fn stop_traffic_feed(g: &mut HostInner) {
+    if let Some(feed) = g.traffic_feed.take() {
+        feed.stop();
+    }
+}
+
+fn restart_traffic_feed(g: &mut HostInner) {
+    stop_traffic_feed(g);
+    g.traffic_feed = Some(TrafficFeed::start(
+        g.config.mihomo_url.clone(),
+        g.config.mihomo_secret.clone(),
+    ));
+}
+
 fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
     g.config.source = kind;
     g.snapshot.configured_source = kind;
+    g.snapshot.home_show_cards = g.config.home_show_cards;
     g.fail_streak = 0;
+    g.proxy_refresh_countdown = 0;
     match kind {
         DataSourceKind::Stub => {
+            stop_traffic_feed(g);
             g.client = None;
             g.snapshot.active_source = ActiveSource::Stub;
             g.snapshot.stub = true;
+            g.snapshot.rate_source = RateSource::Stub;
             g.snapshot.source_detail = "forced stub".into();
             g.snapshot.proxies = stub_proxies(48);
             g.snapshot.connections = stub_connections(64);
@@ -410,11 +491,14 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
                     g.snapshot.stub = false;
                     g.snapshot.source_detail = format!("mihomo {} · {ver}", client.base());
                     g.snapshot.connections.clear();
+                    restart_traffic_feed(g);
                 }
                 Err(e) => {
                     if kind == DataSourceKind::Auto {
+                        stop_traffic_feed(g);
                         g.snapshot.active_source = ActiveSource::FallbackStub;
                         g.snapshot.stub = true;
+                        g.snapshot.rate_source = RateSource::Stub;
                         g.snapshot.source_detail =
                             format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
                         g.snapshot.proxies = stub_proxies(48);
@@ -423,6 +507,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
                         g.snapshot.active_source = ActiveSource::Mihomo;
                         g.snapshot.stub = false;
                         g.snapshot.source_detail = format!("mihomo ERROR · {}: {e}", client.base());
+                        restart_traffic_feed(g);
                     }
                 }
             }
@@ -444,6 +529,8 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     g.snapshot.traffic_down = g.last_down.saturating_add((down_rate as f64 * dt) as u64);
     g.snapshot.up_rate = up_rate;
     g.snapshot.down_rate = down_rate;
+    g.snapshot.rate_source = RateSource::Stub;
+    g.snapshot.home_show_cards = g.config.home_show_cards;
     g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
     g.last_up = g.snapshot.traffic_up;
     g.last_down = g.snapshot.traffic_down;
@@ -482,6 +569,97 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     }
 }
 
+/// `/traffic` 新鲜样本优先；否则用 connections totals 差分。
+fn apply_rates_from_traffic_or_delta(
+    g: &mut HostInner,
+    upload_total: u64,
+    download_total: u64,
+    now: Instant,
+) {
+    const TRAFFIC_FRESH: Duration = Duration::from_millis(2500);
+
+    if let Some(feed) = g.traffic_feed.as_ref() {
+        if let Some(sample) = feed.latest(TRAFFIC_FRESH) {
+            g.snapshot.up_rate = sample.up_rate;
+            g.snapshot.down_rate = sample.down_rate;
+            g.snapshot.rate_source = RateSource::TrafficStream;
+            if let (Some(ut), Some(dt)) = (sample.up_total, sample.down_total) {
+                g.snapshot.traffic_up = ut;
+                g.snapshot.traffic_down = dt;
+            } else {
+                g.snapshot.traffic_up = upload_total;
+                g.snapshot.traffic_down = download_total;
+            }
+            g.mihomo_last_up = Some(upload_total);
+            g.mihomo_last_down = Some(download_total);
+            g.mihomo_last_at = Some(now);
+            return;
+        }
+    }
+
+    let (up_rate, down_rate) = match (g.mihomo_last_up, g.mihomo_last_down, g.mihomo_last_at) {
+        (Some(lu), Some(ld), Some(at)) => {
+            let dt = now.duration_since(at).as_secs_f64().max(0.001);
+            let du = upload_total.saturating_sub(lu) as f64 / dt;
+            let dd = download_total.saturating_sub(ld) as f64 / dt;
+            (du as u64, dd as u64)
+        }
+        _ => (0, 0),
+    };
+    g.mihomo_last_up = Some(upload_total);
+    g.mihomo_last_down = Some(download_total);
+    g.mihomo_last_at = Some(now);
+    g.snapshot.traffic_up = upload_total;
+    g.snapshot.traffic_down = download_total;
+    g.snapshot.up_rate = up_rate;
+    g.snapshot.down_rate = down_rate;
+    g.snapshot.rate_source = RateSource::TotalsDelta;
+}
+
+fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bool) {
+    // 值变化默认 true（delay）；结构变化仅当名单变。
+    let mut values = false;
+    let mut structure = false;
+    if g.proxy_refresh_countdown == 0 {
+        g.proxy_refresh_countdown = 4; // ~2s @ 500ms tick
+        match client.fetch_proxies() {
+            Ok(payload) => {
+                let new_rows = map_proxies(&payload);
+                if new_rows.is_empty() {
+                    if g.snapshot.proxies.is_empty() {
+                        g.snapshot.proxies = stub_proxies(48);
+                        structure = true;
+                    }
+                    values = true;
+                } else {
+                    let prev_names: Vec<_> =
+                        g.snapshot.proxies.iter().map(|p| p.name.clone()).collect();
+                    let new_names: Vec<_> = new_rows.iter().map(|p| p.name.clone()).collect();
+                    structure = prev_names != new_names;
+                    values = true;
+                    g.snapshot.proxies = new_rows;
+                }
+            }
+            Err(_) => {
+                if g.snapshot.proxies.is_empty() {
+                    g.snapshot.proxies = stub_proxies(48);
+                    structure = true;
+                    values = true;
+                }
+            }
+        }
+    } else {
+        g.proxy_refresh_countdown = g.proxy_refresh_countdown.saturating_sub(1);
+        // 非刷新 tick：若已有真列表则不动；空则 stub
+        if g.snapshot.proxies.is_empty() {
+            g.snapshot.proxies = stub_proxies(48);
+            structure = true;
+            values = true;
+        }
+    }
+    (values, structure)
+}
+
 fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
     let client = match g.client.clone() {
         Some(c) => c,
@@ -490,6 +668,11 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             return tick_stub(g);
         }
     };
+
+    // 确保 /traffic 订阅在跑（探活恢复 / 强制 mihomo 路径）。
+    if g.traffic_feed.is_none() {
+        restart_traffic_feed(g);
+    }
 
     match client.fetch_connections() {
         Ok(payload) => {
@@ -507,51 +690,28 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             };
 
             let now = Instant::now();
-            let (up_rate, down_rate) =
-                match (g.mihomo_last_up, g.mihomo_last_down, g.mihomo_last_at) {
-                    (Some(lu), Some(ld), Some(at)) => {
-                        let dt = now.duration_since(at).as_secs_f64().max(0.001);
-                        let du = payload.upload_total.saturating_sub(lu) as f64 / dt;
-                        let dd = payload.download_total.saturating_sub(ld) as f64 / dt;
-                        (du as u64, dd as u64)
-                    }
-                    _ => (0, 0),
-                };
-            g.mihomo_last_up = Some(payload.upload_total);
-            g.mihomo_last_down = Some(payload.download_total);
-            g.mihomo_last_at = Some(now);
+            apply_rates_from_traffic_or_delta(g, payload.upload_total, payload.download_total, now);
 
-            g.snapshot.traffic_up = payload.upload_total;
-            g.snapshot.traffic_down = payload.download_total;
-            g.snapshot.up_rate = up_rate;
-            g.snapshot.down_rate = down_rate;
             g.snapshot.connections = new_rows;
             g.snapshot.active_source = ActiveSource::Mihomo;
             g.snapshot.stub = false;
+            g.snapshot.home_show_cards = g.config.home_show_cards;
             g.snapshot.source_detail = format!(
-                "mihomo {} · {} conns",
+                "mihomo {} · {} conns · rate={}",
                 client.base(),
-                g.snapshot.connections.len()
+                g.snapshot.connections.len(),
+                g.snapshot.rate_source.as_str()
             );
             g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
             g.last_sample = now;
 
-            // 代理仍 stub（P1 焦点：流量+连接）；delay 轻抖不改结构。
-            if g.snapshot.proxies.is_empty() {
-                g.snapshot.proxies = stub_proxies(48);
-            }
-            let t = g.snapshot.tick;
-            for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
-                if let Some(d) = row.delay_ms.as_mut() {
-                    let jitter = ((t as u32 + i as u32 * 3) % 11) as i32 - 5;
-                    *d = (*d as i32 + jitter).clamp(10, 800) as u32;
-                }
-            }
+            let (proxy_values_changed, proxy_structure_changed) =
+                refresh_proxies_if_due(g, &client);
 
             TickOutcome {
                 traffic_changed: true,
-                proxy_values_changed: true,
-                proxy_structure_changed: false,
+                proxy_values_changed,
+                proxy_structure_changed,
                 connections_values_changed: true,
                 connections_structure_changed: structure_changed,
             }
@@ -560,6 +720,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             g.fail_streak = g.fail_streak.saturating_add(1);
             match g.config.source {
                 DataSourceKind::Auto => {
+                    stop_traffic_feed(g);
                     g.snapshot.active_source = ActiveSource::FallbackStub;
                     g.snapshot.stub = true;
                     g.snapshot.source_detail =
@@ -567,6 +728,32 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                     tick_stub(g)
                 }
                 DataSourceKind::Mihomo => {
+                    // connections 失败时仍尽量用 /traffic 速率。
+                    let now = Instant::now();
+                    if let Some(feed) = g.traffic_feed.as_ref() {
+                        if let Some(sample) = feed.latest(Duration::from_millis(2500)) {
+                            g.snapshot.up_rate = sample.up_rate;
+                            g.snapshot.down_rate = sample.down_rate;
+                            g.snapshot.rate_source = RateSource::TrafficStream;
+                            if let (Some(ut), Some(dt)) = (sample.up_total, sample.down_total) {
+                                g.snapshot.traffic_up = ut;
+                                g.snapshot.traffic_down = dt;
+                            }
+                            g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
+                            g.last_sample = now;
+                            g.snapshot.source_detail = format!(
+                                "mihomo ERROR connections · {}: {e} · rate=traffic",
+                                client.base()
+                            );
+                            return TickOutcome {
+                                traffic_changed: true,
+                                proxy_values_changed: false,
+                                proxy_structure_changed: false,
+                                connections_values_changed: false,
+                                connections_structure_changed: false,
+                            };
+                        }
+                    }
                     g.snapshot.source_detail = format!("mihomo ERROR · {}: {e}", client.base());
                     g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
                     TickOutcome {
