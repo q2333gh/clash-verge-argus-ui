@@ -5,6 +5,7 @@
 //! P3：`/traffic` 速率 + `/proxies`；totals 差分 fallback。
 //! P3b：`/logs` 流 + `/rules` 只读 + Home 速率环形缓冲（采样时钟）。
 //! P3c：代理模式 `PATCH /configs` · 选节点 `PUT /proxies/{group}` · 托盘 stub（壳层）。
+//! P3d：本地 Profiles 目录列表 · 真 Windows 托盘（UI 层 tray-icon）。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -12,12 +13,17 @@
 mod config;
 mod logs;
 mod mihomo;
+mod profiles;
 mod settings;
 mod traffic;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use logs::{LogPayload, LogsFeed};
 pub use mihomo::MihomoClient;
+pub use profiles::{
+    ensure_profiles_dir, list_profiles, open_profile_in_editor, open_profiles_directory,
+    profiles_dir, update_subscription_stub, ProfileKind, ProfileRow,
+};
 pub use settings::{
     config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
     open_settings_in_editor, save_settings, settings_path, AppSettings,

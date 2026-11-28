@@ -27,6 +27,7 @@ impl Page {
     pub const SIDEBAR: &'static [Page] = &[
         Page::Home,
         Page::Proxies,
+        Page::Profiles,
         Page::Connections,
         Page::Rules,
         Page::Logs,

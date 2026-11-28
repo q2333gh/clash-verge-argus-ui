@@ -14,11 +14,13 @@
 //! P3：`/traffic` 速率 + Home D4c 混合 + `/proxies` 真列表。
 //! P3b：Logs `/logs` · Rules `/rules` · Home 迷你曲线。
 //! P3c：代理模式切换 · Proxies 选节点 · 托盘 stub 入口。
+//! P3d：真 Windows 托盘 · Profiles 本地目录轻量页。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod charts;
 pub mod nav;
+mod profiles_page;
 pub mod regions;
 mod settings_page;
 pub mod tables;
@@ -29,19 +31,19 @@ use std::time::Duration;
 
 use charts::SparklineCache;
 use cvau_host::{
-    open_settings_in_editor, DataSourceKind, Host, ProxyMode, TickOutcome, UiSnapshot, LIVE_TICK,
-    STUB_TICK,
+    open_settings_in_editor, DataSourceKind, Host, ProfileRow, ProxyMode, TickOutcome, UiSnapshot,
+    LIVE_TICK, STUB_TICK,
 };
 use gpui::{
-    div, prelude::*, px, App, Application, Bounds, Context, Entity, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds,
+    div, prelude::*, px, App, Application, Bounds, Context, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds, WindowHandle,
     WindowOptions,
 };
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
 use tables::VirtualTableState;
 use theme::{Palette, ThemeMode};
-use tray::{TrayAction, TrayStub};
+use tray::{hwnd_from_window, TrayAction, TrayState};
 
 /// UI 根状态（对应 Argus `Desktop`）。
 pub struct Desktop {
@@ -60,8 +62,10 @@ pub struct Desktop {
     pub status: SharedString,
     /// 操作失败时状态条用警告色。
     pub status_error: bool,
-    /// Windows 托盘 stub（真 hide/show 见 agentdocs）。
-    pub tray: TrayStub,
+    /// Windows 托盘（tray-icon；限制见 agentdocs）。
+    pub tray: TrayState,
+    /// 本地 Profiles 列表（非 Mihomo API）。
+    pub profiles: Vec<ProfileRow>,
 }
 
 impl Desktop {
@@ -70,6 +74,7 @@ impl Desktop {
         let theme = ThemeMode::parse(&host.config().theme).unwrap_or(ThemeMode::Dark);
         let mut sparkline = SparklineCache::default();
         sparkline.sync(&snapshot.rate_history);
+        let profiles = cvau_host::list_profiles().unwrap_or_default();
         Self {
             page: Page::Home,
             theme,
@@ -83,7 +88,8 @@ impl Desktop {
             sparkline,
             status: "ready".into(),
             status_error: false,
-            tray: TrayStub::new(),
+            tray: TrayState::new(),
+            profiles,
         }
     }
 
@@ -110,11 +116,49 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Page, "select");
     }
 
-    pub fn tray_action(&mut self, action: TrayAction) {
-        let msg = self.tray.apply(action);
+    /// 处理托盘/工具栏动作：更新状态、Win32 显隐、Exit → `cx.quit()`。
+    pub fn tray_action(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        let msg = self.tray.apply_logic(action);
+        match action {
+            TrayAction::MinimizeToTray => {
+                if self.tray.hwnd().is_none() {
+                    if let Some(hwnd) = hwnd_from_window(window) {
+                        self.tray.set_hwnd(hwnd);
+                    }
+                }
+                self.tray.apply_window_visibility(false);
+            }
+            TrayAction::Show => {
+                if self.tray.hwnd().is_none() {
+                    if let Some(hwnd) = hwnd_from_window(window) {
+                        self.tray.set_hwnd(hwnd);
+                    }
+                }
+                self.tray.apply_window_visibility(true);
+                window.activate_window();
+            }
+            TrayAction::Exit => {
+                self.status = msg.clone().into();
+                self.status_error = false;
+                self.regions.invalidate(RegionKind::Toolbar, "tray");
+                cx.quit();
+                return;
+            }
+        }
         self.status = msg.into();
         self.status_error = false;
         self.regions.invalidate(RegionKind::Toolbar, "tray");
+    }
+
+    /// 泵送系统托盘菜单/点击 → 动作。
+    pub fn poll_tray_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let actions = self.tray.drain_actions();
+        for action in actions {
+            self.tray_action(action, window, cx);
+            if self.tray.exit_requested {
+                break;
+            }
+        }
     }
 
     pub fn navigate(&mut self, page: Page) {
@@ -359,11 +403,11 @@ impl Desktop {
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
+                                cx.listener(|this, _, window, cx| {
                                     if this.tray.minimized {
-                                        this.tray_action(TrayAction::Show);
+                                        this.tray_action(TrayAction::Show, window, cx);
                                     } else {
-                                        this.tray_action(TrayAction::MinimizeToTray);
+                                        this.tray_action(TrayAction::MinimizeToTray, window, cx);
                                     }
                                     cx.notify();
                                 }),
@@ -382,8 +426,8 @@ impl Desktop {
                             .child("托盘·退出")
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.tray_action(TrayAction::Exit);
+                                cx.listener(|this, _, window, cx| {
+                                    this.tray_action(TrayAction::Exit, window, cx);
                                     cx.notify();
                                 }),
                             ),
@@ -532,11 +576,11 @@ impl Desktop {
             .child(match page {
                 Page::Home => self.render_home(p).into_any_element(),
                 Page::Proxies => self.render_proxies(p, cx).into_any_element(),
+                Page::Profiles => self.render_profiles(p, cx).into_any_element(),
                 Page::Connections => self.render_connections(p, cx).into_any_element(),
                 Page::Rules => self.render_rules(p, cx).into_any_element(),
                 Page::Logs => self.render_logs(p, cx).into_any_element(),
                 Page::Settings => self.render_settings(p, cx).into_any_element(),
-                other => placeholder_page(other.label(), "未在侧栏暴露", p).into_any_element(),
             })
     }
 
@@ -1362,49 +1406,46 @@ fn rule_row(index: usize, row: &cvau_host::RuleRow, p: Palette) -> impl IntoElem
         )
 }
 
-fn placeholder_page(title: &str, blurb: &str, p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .text_lg()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(title.to_string()),
-        )
-        .child(div().text_sm().text_color(p.ink_2).child(blurb.to_string()))
-}
-
-/// 启动 GPUI 窗口。
+/// 启动 GPUI 窗口（挂系统托盘；tick 泵送托盘事件）。
 pub fn run_gpui_app(host: Host) {
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Clash Verge × Argus UI".into()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
-                }),
-                ..Default::default()
-            },
-            move |_window, cx| {
-                let desktop = cx.new(|_cx| Desktop::new(host.clone()));
-                spawn_traffic_ticker(desktop.clone(), cx);
-                desktop
-            },
-        )
-        .expect("open window");
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("Clash Verge × Argus UI".into()),
+                        appears_transparent: false,
+                        traffic_light_position: None,
+                    }),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let mut desktop = Desktop::new(host.clone());
+                    if let Some(hwnd) = hwnd_from_window(window) {
+                        desktop.tray.set_hwnd(hwnd);
+                    }
+                    desktop.tray.try_attach_system_tray();
+                    let _ = cvau_host::ensure_profiles_dir();
+                    desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
+                    cx.new(|_cx| desktop)
+                },
+            )
+            .expect("open window");
+        spawn_traffic_ticker(handle, cx);
     });
 }
 
-fn spawn_traffic_ticker(desktop: Entity<Desktop>, cx: &mut App) {
+fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
     cx.spawn(async move |cx| loop {
         Timer::after(LIVE_TICK.max(STUB_TICK)).await;
-        let ok = desktop
-            .update(cx, |desktop, cx| {
+        let ok = window
+            .update(cx, |desktop, win, cx| {
+                desktop.poll_tray_events(win, cx);
+                if desktop.tray.exit_requested {
+                    return;
+                }
                 desktop.apply_host_tick();
                 cx.notify();
             })
@@ -1441,9 +1482,10 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         .map(|p| p.name.clone())
         .unwrap_or_else(|| "node".into());
     desktop.select_proxy_row(&group, &name);
-    desktop.tray_action(TrayAction::MinimizeToTray);
+    let _ = desktop.tray.apply_logic(TrayAction::MinimizeToTray);
+    desktop.navigate(Page::Profiles);
     format!(
-        "headless ok page={} src={} mode={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} spark#{} tray={}",
+        "headless ok page={} src={} mode={} vitals={} nav={} table={} up_rate={} conns={} logs={} rules={} profiles={} spark#{} tray={}",
         desktop.page.label(),
         desktop.snapshot.active_source.as_str(),
         desktop.snapshot.proxy_mode.as_str(),
@@ -1454,6 +1496,7 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         desktop.snapshot.connections.len(),
         desktop.snapshot.logs.len(),
         desktop.snapshot.rules.len(),
+        desktop.profiles.len(),
         desktop.sparkline.last_seq,
         desktop.tray.status_label(),
     )
@@ -1558,11 +1601,21 @@ mod tests {
     }
 
     #[test]
-    fn tray_stub_minimize() {
+    fn tray_logic_minimize() {
         let host = Host::with_config(HostConfig::stub_only());
         let mut d = Desktop::new(host);
-        d.tray_action(TrayAction::MinimizeToTray);
+        let msg = d.tray.apply_logic(TrayAction::MinimizeToTray);
         assert!(d.tray.minimized);
-        assert!(d.status.to_string().contains("stub"));
+        assert!(msg.contains("托盘"));
+    }
+
+    #[test]
+    fn profiles_page_refresh() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        d.navigate(Page::Profiles);
+        d.refresh_profiles();
+        assert!(!d.status_error);
+        assert!(d.status.to_string().contains("Profiles"));
     }
 }

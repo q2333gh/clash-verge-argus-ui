@@ -83,5 +83,5 @@ scripts/            # PowerShell 门禁
 
 ## 状态
 
-决策齐备（D1a / D2 / D3b / D4c / D5）。**M1** 壳、**P1** 实时数据面、**P2** Settings 壳（分组 + `settings.json` + D3b 外置编辑）已合入。下一步：Logs / 代理真源 / 流量曲线 / Profiles。  
+决策齐备（D1a / D2 / D3b / D4c / D5）。**M1→P3d** 已合入（含真 Windows 托盘、Profiles 本地目录轻量页）。下一步：关窗到托盘 · Connections 增强 · tiny-skia 曲线 · 订阅更新真接。  
 Argus vendored `gpui-pre` **未**默认提交；评估许可/维护后再引入。
