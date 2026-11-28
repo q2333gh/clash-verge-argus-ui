@@ -1,6 +1,6 @@
-//! 虚拟表取向：行窗口 + 行缓存键（代理 / 连接共用窗口逻辑）。
+//! 虚拟表取向：行窗口 + 行缓存键（代理 / 连接 / 日志 / 规则共用窗口逻辑）。
 
-use cvau_host::{ConnectionRow, ProxyRow};
+use cvau_host::{ConnectionRow, LogRow, ProxyRow, RuleRow};
 
 /// 表体可见窗口（像素行高驱动）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,30 @@ impl ConnectionCacheKey {
     }
 }
 
+/// 日志行缓存键。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LogCacheKey {
+    pub id: String,
+}
+
+impl LogCacheKey {
+    pub fn from_row(row: &LogRow) -> Self {
+        Self { id: row.id.clone() }
+    }
+}
+
+/// 规则行缓存键。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RuleCacheKey {
+    pub id: String,
+}
+
+impl RuleCacheKey {
+    pub fn from_row(row: &RuleRow) -> Self {
+        Self { id: row.id.clone() }
+    }
+}
+
 /// 通用虚拟表滚动状态。
 #[derive(Debug, Clone)]
 pub struct VirtualTableState {
@@ -100,6 +124,24 @@ impl VirtualTableState {
             .unwrap_or(&[])
             .iter()
             .map(ConnectionCacheKey::from_row)
+            .collect()
+    }
+
+    pub fn visible_log_keys(&self, rows: &[LogRow]) -> Vec<LogCacheKey> {
+        let w = self.window(rows.len());
+        rows.get(w.first..w.end())
+            .unwrap_or(&[])
+            .iter()
+            .map(LogCacheKey::from_row)
+            .collect()
+    }
+
+    pub fn visible_rule_keys(&self, rows: &[RuleRow]) -> Vec<RuleCacheKey> {
+        let w = self.window(rows.len());
+        rows.get(w.first..w.end())
+            .unwrap_or(&[])
+            .iter()
+            .map(RuleCacheKey::from_row)
             .collect()
     }
 }

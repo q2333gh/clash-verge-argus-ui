@@ -2,7 +2,9 @@
 //!
 //! - `/connections`：连接表 + 累计流量（totals 差分作速率 fallback）
 //! - `/proxies`：代理/策略组列表（失败则 Host 侧 stub）
+//! - `/rules`：规则只读列表（失败则 Host 侧 stub）
 //! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
+//! - `/logs`：日志流 — 见 [`crate::logs`]（HTTP 流 ≡ WS schema）
 //!
 //! 契约对齐上游 Clash Meta / Mihomo REST。
 
@@ -10,7 +12,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::ProxyRow;
+use crate::{ProxyRow, RuleRow};
 
 /// Mihomo 连接列表响应（字段子集）。
 #[derive(Debug, Clone, Deserialize)]
@@ -131,6 +133,69 @@ impl MihomoClient {
             .map_err(|e| format!("proxies read: {e}"))?;
         serde_json::from_str(&body).map_err(|e| format!("proxies json: {e}"))
     }
+
+    /// `GET /rules`（只读列表；编辑走外置 D3b）。
+    pub fn fetch_rules(&self) -> Result<RulesPayload, String> {
+        let url = format!("{}/rules", self.base);
+        let req = self.apply_auth(self.agent().get(&url));
+        let body = req
+            .call()
+            .map_err(|e| format!("GET {url}: {e}"))?
+            .into_string()
+            .map_err(|e| format!("rules read: {e}"))?;
+        serde_json::from_str(&body).map_err(|e| format!("rules json: {e}"))
+    }
+}
+
+/// `GET /rules` 响应（字段子集）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct RulesPayload {
+    #[serde(default)]
+    pub rules: Vec<RuleInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RuleInfo {
+    #[serde(default, rename = "type")]
+    pub typ: String,
+    #[serde(default)]
+    pub payload: String,
+    #[serde(default)]
+    pub proxy: String,
+    #[serde(default)]
+    pub size: i64,
+}
+
+/// 映射为虚拟表行。
+pub fn map_rules(payload: &RulesPayload) -> Vec<RuleRow> {
+    payload
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(i, r)| RuleRow {
+            id: format!("R{i:04}"),
+            typ: if r.typ.is_empty() {
+                "—".into()
+            } else {
+                r.typ.clone()
+            },
+            payload: if r.payload.is_empty() {
+                "—".into()
+            } else {
+                r.payload.clone()
+            },
+            proxy: if r.proxy.is_empty() {
+                "—".into()
+            } else {
+                r.proxy.clone()
+            },
+            size: if r.size < 0 {
+                None
+            } else {
+                Some(r.size as u64)
+            },
+        })
+        .collect()
 }
 
 /// `GET /proxies` 响应（字段子集）。
@@ -276,5 +341,24 @@ mod tests {
         assert_eq!(rows[0].delay_ms, Some(42));
         assert_eq!(rows[1].delay_ms, None);
         assert!(!rows[1].selected);
+    }
+
+    #[test]
+    fn map_rules_payload() {
+        let raw = r#"{
+            "rules": [
+                {"type":"DOMAIN","payload":"example.com","proxy":"Proxy","size":-1},
+                {"type":"MATCH","payload":"","proxy":"DIRECT","size":0}
+            ]
+        }"#;
+        let p: RulesPayload = serde_json::from_str(raw).unwrap();
+        let rows = map_rules(&p);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].typ, "DOMAIN");
+        assert_eq!(rows[0].payload, "example.com");
+        assert_eq!(rows[0].proxy, "Proxy");
+        assert!(rows[0].size.is_none());
+        assert_eq!(rows[1].proxy, "DIRECT");
+        assert_eq!(rows[1].size, Some(0));
     }
 }

@@ -27,7 +27,7 @@ fn main() {
 
     if headless {
         let report = run_headless_smoke(&host, 4);
-        println!("clash-verge-argus-ui P2 headless");
+        println!("clash-verge-argus-ui P3b headless");
         println!(
             "  configured={} active={} theme={}",
             snap.configured_source.as_str(),
@@ -48,7 +48,7 @@ fn main() {
         return;
     }
 
-    println!("clash-verge-argus-ui P2 — starting GPUI window…");
+    println!("clash-verge-argus-ui P3b — starting GPUI window…");
     println!(
         "  data-source={} · theme={} · {}",
         snap.configured_source.as_str(),

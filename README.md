@@ -2,7 +2,7 @@
 
 **Windows-only**：以 **Argus（GPUI）** 为 UI 真源，重做 Clash Verge Rev 的 Windows UI 层。
 
-本仓是 **docs + scaffold + M1–P3 GPUI 壳**（Rust workspace：实时数据、Settings、`/traffic`+Home D4c+`/proxies`），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
+本仓是 **docs + scaffold + M1–P3b GPUI 壳**（Rust workspace：实时数据、Settings、`/traffic`+Home 曲线+`/proxies`+`/logs`+`/rules`），**不是**上游 [`clash-verge-rev`](https://github.com/clash-verge-rev/clash-verge-rev) 的完整 fork，也不整仓抄 Argus 源码。
 
 | | |
 |--|--|
@@ -32,15 +32,15 @@ cd X:\code\clash-verge-argus-ui
 
 可选：安装 [`just`](https://github.com/casey/just) 后用 `just check` / `just run`。
 
-### Demo（M1–P3）
+### Demo（M1–P3b）
 
 1. `.\scripts\run-stub.ps1` 打开 GPUI 窗（非 WebView；默认 `auto`，无 Mihomo 则 `fallback-stub`）。  
-2. 侧栏切换 Home / Proxies / Connections / Settings；侧栏底部与概况带速率同源（`rate=traffic|totals-delta|stub`）。  
-3. Home D4c：概况数字 + 主工作区；Settings → 外观可开简单卡片区。  
-4. Connections / Proxies 虚拟表；真源时 Proxies 走 `/proxies`（失败 stub）。  
-5. Settings：`settings.json` + D3b 外置编辑；接真源：`-MihomoUrl http://127.0.0.1:9090`。  
+2. 侧栏：Home / Proxies / Connections / Rules / Logs / Settings；速率同源（`rate=traffic|totals-delta|stub`）。  
+3. Home D4c：概况数字 + **迷你流量曲线**（采样时钟）+ 主工作区；Settings → 外观可开卡片区。  
+4. Connections / Proxies / Logs / Rules 虚拟表；真源时接 `/proxies` `/logs` `/rules`（失败 stub）。  
+5. Rules 只读；编辑走页内「外置编辑 D3b」。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
 
-细节：[`agentdocs/p3-traffic-home-proxies.md`](agentdocs/p3-traffic-home-proxies.md) · [`agentdocs/p2-settings-shell.md`](agentdocs/p2-settings-shell.md) · [`agentdocs/p1-realtime-data.md`](agentdocs/p1-realtime-data.md)。
+细节：[`agentdocs/p3b-logs-rules-curve.md`](agentdocs/p3b-logs-rules-curve.md) · [`agentdocs/p3-traffic-home-proxies.md`](agentdocs/p3-traffic-home-proxies.md) · [`agentdocs/p2-settings-shell.md`](agentdocs/p2-settings-shell.md)。
 
 ### M1 截图
 
@@ -53,7 +53,7 @@ crates/cvau-shell   # Windows GPUI 壳入口（bin: cvau）
 crates/cvau-host    # UiSnapshot / MihomoClient / Host tick
 crates/cvau-ui      # Desktop / nav / theme / regions / tables / settings_page
 docs/               # 用户可读可执行计划
-agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3 说明
+agentdocs/          # 开发迭代流程 + 分析原稿 + M1–P3b 说明
 scripts/            # PowerShell 门禁
 .github/workflows/  # ci · release-draft
 ```
@@ -64,6 +64,7 @@ scripts/            # PowerShell 门禁
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
 | **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main |
+| **[P3b logs/rules/curve](agentdocs/p3b-logs-rules-curve.md)** | `/logs`、`/rules` 只读、Home 迷你曲线 |
 | **[P3 traffic/Home/proxies](agentdocs/p3-traffic-home-proxies.md)** | `/traffic` 速率、D4c Home、`/proxies` |
 | **[P2 Settings 壳](agentdocs/p2-settings-shell.md)** | 分组、settings.json、CLI/env 优先级、D3b |
 | **[P1 实时数据面](agentdocs/p1-realtime-data.md)** | Mihomo 配置、Connections、fallback |
