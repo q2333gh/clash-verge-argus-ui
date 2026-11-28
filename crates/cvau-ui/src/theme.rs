@@ -11,6 +11,33 @@ pub enum ThemeMode {
     System,
 }
 
+impl ThemeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::System,
+            Self::System => Self::Dark,
+        }
+    }
+}
+
 /// 语义色 token 键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticToken {
@@ -133,5 +160,14 @@ mod tests {
     fn light_and_dark_differ_on_accent() {
         assert_ne!(Palette::light().accent, Palette::dark().accent);
         assert_eq!(SemanticToken::Upload.name(), "upload");
+    }
+
+    #[test]
+    fn theme_mode_cycle_and_parse() {
+        assert_eq!(ThemeMode::parse("LIGHT"), Some(ThemeMode::Light));
+        assert_eq!(ThemeMode::Dark.cycle(), ThemeMode::Light);
+        assert_eq!(ThemeMode::Light.cycle(), ThemeMode::System);
+        assert_eq!(ThemeMode::System.cycle(), ThemeMode::Dark);
+        assert_eq!(ThemeMode::System.as_str(), "system");
     }
 }

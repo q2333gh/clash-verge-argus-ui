@@ -1,0 +1,250 @@
+//! 本地持久化设置（`settings.json`）与配置目录。
+//!
+//! # 优先级（高 → 低）
+//!
+//! 1. **CLI**：`--stub` / `--data-source` / `--mihomo-url` / `--mihomo-secret`
+//! 2. **环境变量**：`CVAU_*`（及 `MIHOMO_API` / `MIHOMO_SECRET` 别名）
+//! 3. **`settings.json`**（本模块读写）
+//! 4. **内置默认**：`auto` · `http://127.0.0.1:9090` · theme `dark`
+//!
+//! CLI / env **不写回** json；Settings UI 改动只持久化到 json。
+//! 进程内生效值 = 上述合并结果（见 [`crate::HostConfig::resolve`]）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::DataSourceKind;
+
+/// 可序列化的用户偏好（落盘字段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    /// `light` | `dark` | `system`
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// `auto` | `mihomo` | `stub`
+    #[serde(default = "default_data_source")]
+    pub data_source: String,
+    #[serde(default = "default_mihomo_url")]
+    pub mihomo_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mihomo_secret: Option<String>,
+}
+
+fn default_theme() -> String {
+    "dark".into()
+}
+
+fn default_data_source() -> String {
+    "auto".into()
+}
+
+fn default_mihomo_url() -> String {
+    "http://127.0.0.1:9090".into()
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            data_source: default_data_source(),
+            mihomo_url: default_mihomo_url(),
+            mihomo_secret: None,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn data_source_kind(&self) -> DataSourceKind {
+        DataSourceKind::parse(&self.data_source).unwrap_or_default()
+    }
+
+    pub fn set_data_source_kind(&mut self, kind: DataSourceKind) {
+        self.data_source = kind.as_str().to_string();
+    }
+
+    /// 规范化 theme 字段。
+    pub fn normalize(&mut self) {
+        let t = self.theme.trim().to_ascii_lowercase();
+        self.theme = match t.as_str() {
+            "light" | "dark" | "system" => t,
+            _ => default_theme(),
+        };
+        if DataSourceKind::parse(&self.data_source).is_none() {
+            self.data_source = default_data_source();
+        }
+        if self.mihomo_url.trim().is_empty() {
+            self.mihomo_url = default_mihomo_url();
+        }
+        if let Some(s) = &self.mihomo_secret {
+            if s.is_empty() {
+                self.mihomo_secret = None;
+            }
+        }
+    }
+}
+
+/// `%LOCALAPPDATA%\clash-verge-argus-ui`（无 LOCALAPPDATA 时回退到当前目录下 `.cvau`）。
+pub fn config_dir() -> PathBuf {
+    if let Ok(base) = std::env::var("LOCALAPPDATA") {
+        PathBuf::from(base).join("clash-verge-argus-ui")
+    } else {
+        PathBuf::from(".cvau")
+    }
+}
+
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.json")
+}
+
+/// 确保配置目录存在。
+pub fn ensure_config_dir() -> std::io::Result<PathBuf> {
+    let dir = config_dir();
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// 读取 `settings.json`；缺失或损坏时返回默认并（尽量）不 panic。
+pub fn load_settings() -> AppSettings {
+    let path = settings_path();
+    load_settings_from(&path)
+}
+
+pub fn load_settings_from(path: &Path) -> AppSettings {
+    match fs::read_to_string(path) {
+        Ok(raw) => match serde_json::from_str::<AppSettings>(&raw) {
+            Ok(mut s) => {
+                s.normalize();
+                s
+            }
+            Err(_) => AppSettings::default(),
+        },
+        Err(_) => AppSettings::default(),
+    }
+}
+
+/// 原子性较差的整文件写入（P2 壳足够）；先写临时文件再 rename。
+pub fn save_settings(settings: &AppSettings) -> std::io::Result<PathBuf> {
+    let path = settings_path();
+    save_settings_to(&path, settings)?;
+    Ok(path)
+}
+
+pub fn save_settings_to(path: &Path, settings: &AppSettings) -> std::io::Result<()> {
+    let mut s = settings.clone();
+    s.normalize();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(&s)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// D3b：用系统关联打开文件（外置编辑器）。
+pub fn open_in_external_editor(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // `start "" <path>` — 空标题避免把路径当成窗口标题。
+        Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "open_in_external_editor is Windows-only",
+        ))
+    }
+}
+
+/// D3b：在资源管理器中打开目录。
+pub fn open_config_directory() -> std::io::Result<()> {
+    let dir = ensure_config_dir()?;
+    open_directory(&dir)
+}
+
+pub fn open_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        Command::new("explorer").arg(path).spawn()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "open_directory is Windows-only",
+        ))
+    }
+}
+
+/// 确保 settings.json 存在（缺则写默认），再交给外置编辑器。
+pub fn open_settings_in_editor() -> std::io::Result<PathBuf> {
+    let path = settings_path();
+    if !path.exists() {
+        save_settings(&AppSettings::default())?;
+    }
+    open_in_external_editor(&path)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_settings_path() -> PathBuf {
+        let n = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("cvau-settings-test-{n}.json"))
+    }
+
+    #[test]
+    fn roundtrip_settings_json() {
+        let path = temp_settings_path();
+        let mut s = AppSettings {
+            theme: "light".into(),
+            mihomo_url: "http://127.0.0.1:9097".into(),
+            mihomo_secret: Some("tok".into()),
+            ..Default::default()
+        };
+        s.set_data_source_kind(DataSourceKind::Stub);
+        save_settings_to(&path, &s).expect("save");
+        let loaded = load_settings_from(&path);
+        assert_eq!(loaded.theme, "light");
+        assert_eq!(loaded.data_source_kind(), DataSourceKind::Stub);
+        assert_eq!(loaded.mihomo_url, "http://127.0.0.1:9097");
+        assert_eq!(loaded.mihomo_secret.as_deref(), Some("tok"));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn normalize_bad_theme() {
+        let mut s = AppSettings {
+            theme: "neon".into(),
+            ..Default::default()
+        };
+        s.normalize();
+        assert_eq!(s.theme, "dark");
+    }
+
+    #[test]
+    fn missing_file_yields_defaults() {
+        let path = std::env::temp_dir().join("cvau-settings-missing-never.json");
+        let _ = fs::remove_file(&path);
+        let s = load_settings_from(&path);
+        assert_eq!(s, AppSettings::default());
+    }
+}

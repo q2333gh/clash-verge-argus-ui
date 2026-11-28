@@ -1,15 +1,21 @@
 //! Rust 宿主：统一 Mihomo/业务状态，向 GPUI 提供快照切片。
 //!
 //! P1：流量/连接优先接真 Mihomo REST；不可用则清晰 fallback + 可切换 stub。
+//! P2：本地 `settings.json` 持久化；CLI > env > json > 默认。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod config;
 mod mihomo;
+mod settings;
 
-pub use config::{ActiveSource, DataSourceKind, HostConfig};
+pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use mihomo::MihomoClient;
+pub use settings::{
+    config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
+    open_settings_in_editor, save_settings, settings_path, AppSettings,
+};
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -208,7 +214,7 @@ impl Default for Host {
 
 impl Host {
     pub fn new() -> Self {
-        Self::with_config(HostConfig::from_env())
+        Self::with_config(HostConfig::resolve(None))
     }
 
     pub fn with_config(config: HostConfig) -> Self {
@@ -289,54 +295,51 @@ impl Host {
             .clone()
     }
 
-    /// 运行时切换数据源（UI / CLI 热切）。
+    /// 运行时切换数据源（UI / CLI 热切）。不自动落盘。
     pub fn set_source_kind(&self, kind: DataSourceKind) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.config.source = kind;
-        g.snapshot.configured_source = kind;
-        g.fail_streak = 0;
-        match kind {
-            DataSourceKind::Stub => {
-                g.client = None;
-                g.snapshot.active_source = ActiveSource::Stub;
-                g.snapshot.stub = true;
-                g.snapshot.source_detail = "forced stub".into();
-                g.snapshot.proxies = stub_proxies(48);
-                g.snapshot.connections = stub_connections(64);
-                g.mihomo_last_up = None;
-                g.mihomo_last_down = None;
-                g.mihomo_last_at = None;
-            }
-            DataSourceKind::Auto | DataSourceKind::Mihomo => {
-                let client =
-                    MihomoClient::new(g.config.mihomo_url.clone(), g.config.mihomo_secret.clone());
-                match client.probe() {
-                    Ok(body) => {
-                        let ver = body.chars().take(80).collect::<String>();
-                        g.snapshot.active_source = ActiveSource::Mihomo;
-                        g.snapshot.stub = false;
-                        g.snapshot.source_detail = format!("mihomo {} · {ver}", client.base());
-                        g.snapshot.connections.clear();
-                    }
-                    Err(e) => {
-                        if kind == DataSourceKind::Auto {
-                            g.snapshot.active_source = ActiveSource::FallbackStub;
-                            g.snapshot.stub = true;
-                            g.snapshot.source_detail =
-                                format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
-                            g.snapshot.proxies = stub_proxies(48);
-                            g.snapshot.connections = stub_connections(64);
-                        } else {
-                            g.snapshot.active_source = ActiveSource::Mihomo;
-                            g.snapshot.stub = false;
-                            g.snapshot.source_detail =
-                                format!("mihomo ERROR · {}: {e}", client.base());
-                        }
-                    }
-                }
-                g.client = Some(client);
-            }
+        apply_source_kind(&mut g, kind);
+    }
+
+    /// 更新 theme 字符串（`light`/`dark`/`system`）；不落盘。
+    pub fn set_theme(&self, theme: &str) {
+        let t = theme.trim().to_ascii_lowercase();
+        if !matches!(t.as_str(), "light" | "dark" | "system") {
+            return;
         }
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.theme = t;
+        g.config.layer_theme = ConfigLayer::SettingsFile;
+    }
+
+    /// 用 settings.json 字段热更新连接参数并重建客户端（不读 CLI/env）。
+    pub fn apply_persisted_connection(&self, settings: &AppSettings) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.config.mihomo_url = settings.mihomo_url.clone();
+        g.config.mihomo_secret = settings.mihomo_secret.clone();
+        g.config.theme = settings.theme.clone();
+        g.config.layer_url = ConfigLayer::SettingsFile;
+        g.config.layer_secret = if settings.mihomo_secret.is_some() {
+            ConfigLayer::SettingsFile
+        } else {
+            ConfigLayer::Default
+        };
+        g.config.layer_theme = ConfigLayer::SettingsFile;
+        apply_source_kind(&mut g, settings.data_source_kind());
+        g.config.layer_source = ConfigLayer::SettingsFile;
+    }
+
+    /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。
+    pub fn persist_settings(&self) -> std::io::Result<std::path::PathBuf> {
+        let cfg = self.config();
+        save_settings(&cfg.to_app_settings())
+    }
+
+    /// 从磁盘重载 settings.json，并应用到连接（忽略当时的 CLI/env 覆盖——用于「外置编辑后重载」）。
+    pub fn reload_settings_file(&self) -> AppSettings {
+        let s = load_settings();
+        self.apply_persisted_connection(&s);
+        s
     }
 
     pub fn snapshot(&self) -> UiSnapshot {
@@ -377,6 +380,53 @@ impl Host {
                 }
             }
             DataSourceKind::Mihomo => tick_mihomo(&mut g),
+        }
+    }
+}
+
+fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
+    g.config.source = kind;
+    g.snapshot.configured_source = kind;
+    g.fail_streak = 0;
+    match kind {
+        DataSourceKind::Stub => {
+            g.client = None;
+            g.snapshot.active_source = ActiveSource::Stub;
+            g.snapshot.stub = true;
+            g.snapshot.source_detail = "forced stub".into();
+            g.snapshot.proxies = stub_proxies(48);
+            g.snapshot.connections = stub_connections(64);
+            g.mihomo_last_up = None;
+            g.mihomo_last_down = None;
+            g.mihomo_last_at = None;
+        }
+        DataSourceKind::Auto | DataSourceKind::Mihomo => {
+            let client =
+                MihomoClient::new(g.config.mihomo_url.clone(), g.config.mihomo_secret.clone());
+            match client.probe() {
+                Ok(body) => {
+                    let ver = body.chars().take(80).collect::<String>();
+                    g.snapshot.active_source = ActiveSource::Mihomo;
+                    g.snapshot.stub = false;
+                    g.snapshot.source_detail = format!("mihomo {} · {ver}", client.base());
+                    g.snapshot.connections.clear();
+                }
+                Err(e) => {
+                    if kind == DataSourceKind::Auto {
+                        g.snapshot.active_source = ActiveSource::FallbackStub;
+                        g.snapshot.stub = true;
+                        g.snapshot.source_detail =
+                            format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
+                        g.snapshot.proxies = stub_proxies(48);
+                        g.snapshot.connections = stub_connections(64);
+                    } else {
+                        g.snapshot.active_source = ActiveSource::Mihomo;
+                        g.snapshot.stub = false;
+                        g.snapshot.source_detail = format!("mihomo ERROR · {}: {e}", client.base());
+                    }
+                }
+            }
+            g.client = Some(client);
         }
     }
 }

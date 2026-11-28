@@ -1,0 +1,383 @@
+//! Settings 页壳（P2）：分组展示 + 持久化动作 + D3b 外置编辑器。
+//!
+//! 不做内嵌编辑器；URL/secret 深改走「打开 settings.json / 打开配置目录」。
+
+use cvau_host::{config_dir, settings_path, DataSourceKind};
+use gpui::{
+    div, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
+};
+
+use crate::theme::{Palette, ThemeMode};
+use crate::Desktop;
+
+/// Settings 分组标题。
+fn section_title(title: &str, p: Palette) -> impl IntoElement {
+    div()
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(p.accent)
+        .child(title.to_string())
+}
+
+fn row_label(label: &str, value: String, p: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(div().text_sm().text_color(p.ink_2).child(label.to_string()))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.ink)
+                .child(value),
+        )
+}
+
+fn action_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
+) -> impl IntoElement {
+    let id = id.into();
+    let label = label.into();
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(p.hover)
+        .border_1()
+        .border_color(p.stroke)
+        .text_xs()
+        .text_color(p.ink)
+        .hover(|el| el.bg(p.accent).text_color(p.on_accent))
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                on_click(this, cx);
+                cx.notify();
+            }),
+        )
+}
+
+impl Desktop {
+    pub(crate) fn render_settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = self.host.config();
+        let secret_disp = match &cfg.mihomo_secret {
+            Some(s) if !s.is_empty() => format!("•••••••• ({} chars)", s.len()),
+            _ => "(none)".into(),
+        };
+        let path_disp = settings_path().display().to_string();
+        let dir_disp = config_dir().display().to_string();
+
+        div()
+            .id("settings-shell")
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.ink_3)
+                    .child("P2 壳 · D5 Argus tokens · D3b 外置编辑器（无内嵌 YAML/JSON 编辑）"),
+            )
+            // —— 通用 ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("通用", p))
+                    .child(row_label(
+                        "配置目录",
+                        dir_disp,
+                        p,
+                    ))
+                    .child(row_label("settings.json", path_disp, p))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-open-settings-json",
+                                "打开 settings.json（外置编辑器）",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.open_settings_editor();
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-open-config-dir",
+                                "打开配置目录",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.open_config_dir();
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-reload-settings",
+                                "从磁盘重载",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.reload_settings_from_disk();
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-persist-settings",
+                                "保存当前到 json",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.persist_current_settings();
+                                },
+                            )),
+                    ),
+            )
+            // —— 外观 ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("外观（Argus theme tokens · D5）", p))
+                    .child(row_label(
+                        "Theme",
+                        format!("{:?} · layer={}", self.theme, cfg.layer_theme.as_str()),
+                        p,
+                    ))
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "无 css_injection；语义色：accent / upload / download / danger / warning",
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .child(action_btn(
+                                "btn-cycle-theme",
+                                format!("切换主题 → {:?}", self.theme.cycle()),
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.cycle_theme(true);
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(token_swatch("accent", p.accent, p))
+                                    .child(token_swatch("↑", p.upload, p))
+                                    .child(token_swatch("↓", p.download, p))
+                                    .child(token_swatch("!", p.warning, p))
+                                    .child(token_swatch("×", p.danger, p)),
+                            ),
+                    ),
+            )
+            // —— Mihomo ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("Mihomo 连接", p))
+                    .child(row_label(
+                        "数据源",
+                        format!(
+                            "{} (active={}) · layer={}",
+                            cfg.source.as_str(),
+                            self.snapshot.active_source.as_str(),
+                            cfg.layer_source.as_str()
+                        ),
+                        p,
+                    ))
+                    .child(row_label(
+                        "URL",
+                        format!("{} · layer={}", cfg.mihomo_url, cfg.layer_url.as_str()),
+                        p,
+                    ))
+                    .child(row_label(
+                        "Secret",
+                        format!("{secret_disp} · layer={}", cfg.layer_secret.as_str()),
+                        p,
+                    ))
+                    .child(
+                        div().text_xs().text_color(p.ink_3).child(
+                            "改 URL/secret：外置编辑 settings.json 后点「从磁盘重载」。优先级 CLI > env > json > 默认。",
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-cycle-source-settings",
+                                format!(
+                                    "切换数据源 → {}",
+                                    next_source(cfg.source).as_str()
+                                ),
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.cycle_data_source();
+                                    let _ = this.host.persist_settings();
+                                },
+                            )),
+                    ),
+            )
+            // —— 关于 ——
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(section_title("关于", p))
+                    .child(row_label("产品", "Clash Verge × Argus UI".into(), p))
+                    .child(row_label("平台", "Windows-only (D2) · GPUI".into(), p))
+                    .child(row_label(
+                        "决策",
+                        "D1a≥2.6 · D3b 外置编辑 · D4c 混合 Home · D5 Argus tokens".into(),
+                        p,
+                    ))
+                    .child(row_label(
+                        "生效明细",
+                        format!(
+                            "source={} url={} secret={} theme={}",
+                            cfg.layer_source.as_str(),
+                            cfg.layer_url.as_str(),
+                            cfg.layer_secret.as_str(),
+                            cfg.layer_theme.as_str()
+                        ),
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child(self.snapshot.source_detail.clone()),
+                    ),
+            )
+    }
+
+    pub(crate) fn cycle_theme(&mut self, persist: bool) {
+        self.theme = self.theme.cycle();
+        self.host.set_theme(self.theme.as_str());
+        if persist {
+            let _ = self.host.persist_settings();
+        }
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "theme");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Toolbar, "theme");
+        self.status = format!("theme → {:?} (persisted={persist})", self.theme).into();
+    }
+
+    pub(crate) fn open_settings_editor(&mut self) {
+        match cvau_host::open_settings_in_editor() {
+            Ok(path) => {
+                self.status = format!("opened editor · {}", path.display()).into();
+            }
+            Err(e) => {
+                self.status = format!("open settings.json failed: {e}").into();
+            }
+        }
+    }
+
+    pub(crate) fn open_config_dir(&mut self) {
+        match cvau_host::open_config_directory() {
+            Ok(()) => {
+                self.status = format!("opened dir · {}", config_dir().display()).into();
+            }
+            Err(e) => {
+                self.status = format!("open config dir failed: {e}").into();
+            }
+        }
+    }
+
+    pub(crate) fn reload_settings_from_disk(&mut self) {
+        let s = self.host.reload_settings_file();
+        self.snapshot = self.host.snapshot();
+        if let Some(mode) = ThemeMode::parse(&s.theme) {
+            self.theme = mode;
+        }
+        self.regions
+            .invalidate(crate::regions::RegionKind::Page, "reload_settings");
+        self.regions
+            .invalidate(crate::regions::RegionKind::Vitals, "reload_settings");
+        self.status = format!(
+            "reloaded settings.json · theme={} source={}",
+            s.theme, s.data_source
+        )
+        .into();
+    }
+
+    pub(crate) fn persist_current_settings(&mut self) {
+        self.host.set_theme(self.theme.as_str());
+        match self.host.persist_settings() {
+            Ok(path) => {
+                self.status = format!("saved · {}", path.display()).into();
+            }
+            Err(e) => {
+                self.status = format!("save failed: {e}").into();
+            }
+        }
+    }
+}
+
+fn next_source(kind: DataSourceKind) -> DataSourceKind {
+    match kind {
+        DataSourceKind::Auto => DataSourceKind::Mihomo,
+        DataSourceKind::Mihomo => DataSourceKind::Stub,
+        DataSourceKind::Stub => DataSourceKind::Auto,
+    }
+}
+
+fn token_swatch(label: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
+    div()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(color)
+        .text_xs()
+        .text_color(p.on_accent)
+        .child(label.to_string())
+}
