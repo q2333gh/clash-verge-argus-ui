@@ -1,11 +1,9 @@
-//! Profiles 轻量页：本地 profiles 目录列表 + D3b 外置打开/刷新 + 更新订阅 stub。
+//! Profiles 轻量页：本地 profiles 目录列表 + D3b 外置打开/刷新 + 订阅真下载。
 
-use cvau_host::{
-    open_profile_in_editor, open_profiles_directory, update_subscription_stub, ProfileRow,
-};
+use cvau_host::{open_profile_in_editor, open_profiles_directory, update_subscription, ProfileRow};
 use gpui::{
-    div, px, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled,
+    div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Styled,
 };
 
 use crate::regions::RegionKind;
@@ -34,6 +32,23 @@ impl Desktop {
             .invalidate(RegionKind::Page, "profiles_refresh");
         self.regions
             .invalidate(RegionKind::TableBody, "profiles_refresh");
+    }
+
+    pub(crate) fn update_profile_subscription(&mut self, path: std::path::PathBuf, name: String) {
+        match update_subscription(&path) {
+            Ok(r) => {
+                self.status_error = false;
+                self.status =
+                    format!("已更新订阅 · {} · {} B · {}", r.name, r.bytes, r.url_host).into();
+                self.refresh_profiles();
+            }
+            Err(e) => {
+                self.status_error = true;
+                self.status = format!("更新订阅失败 · {name} · {e}").into();
+                self.regions
+                    .invalidate(RegionKind::Page, "profile_upd_fail");
+            }
+        }
     }
 
     pub(crate) fn render_profiles(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -96,7 +111,7 @@ impl Desktop {
                     ),
             )
             .child(div().text_xs().text_color(p.ink_3).child(format!(
-                "{dir} · 点行外置编辑 · 「更新订阅」为 stub（未接 Verge enhance）"
+                "{dir} · 点行外置编辑 · 更新：sidecar {{stem}}.url 或头注释 # cvau-url:"
             )))
             .child(profile_header(p))
             .child(
@@ -155,17 +170,33 @@ fn profile_btn(
 
 fn empty_profiles_hint(p: Palette) -> impl IntoElement {
     div()
-        .p_4()
-        .text_sm()
-        .text_color(p.ink_2)
-        .child("目录为空或仅有 README · 点「打开目录」放入 yaml/json 后刷新")
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .gap_1()
+        .p_6()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.ink_2)
+                .child("目录为空或仅有 README"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.ink_3)
+                .child("点「打开目录」放入 yaml/json；订阅 URL 用 {stem}.url 或 # cvau-url:"),
+        )
 }
 
 fn profile_header(p: Palette) -> impl IntoElement {
     div()
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_xs()
         .text_color(p.ink_3)
@@ -173,11 +204,11 @@ fn profile_header(p: Palette) -> impl IntoElement {
         .border_color(p.stroke)
         .rounded_md()
         .bg(p.layer_strong)
-        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(36.)).child("#"))
         .child(div().flex_1().child("Name"))
-        .child(div().w(px(64.)).child("Kind"))
-        .child(div().w(px(80.)).child("Size"))
-        .child(div().w(px(100.)).child("Actions"))
+        .child(div().w(px(56.)).child("Kind"))
+        .child(div().w(px(72.)).child("Size"))
+        .child(div().w(px(88.)).child("Actions"))
 }
 
 fn profile_row(
@@ -187,25 +218,27 @@ fn profile_row(
     cx: &mut Context<Desktop>,
 ) -> impl IntoElement {
     let path = row.path.clone();
+    let path_upd = row.path.clone();
     let name = row.name.clone();
     let name_open = name.clone();
     let name_upd = name.clone();
     let size = format_size(row.size);
     let kind = row.kind.as_str().to_string();
+    let can_upd = row.has_update_url;
 
     div()
         .id(SharedString::from(format!("profile-{name}")))
         .flex()
-        .h(px(32.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_sm()
         .border_b_1()
         .border_color(p.stroke)
-        .hover(|el| el.bg(p.layer_strong))
+        .hover(|el| el.bg(p.hover))
         .child(
             div()
-                .w(px(40.))
+                .w(px(36.))
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
@@ -232,27 +265,27 @@ fn profile_row(
                     }),
                 ),
         )
-        .child(div().w(px(64.)).text_color(p.accent).child(kind))
-        .child(div().w(px(80.)).text_color(p.ink_2).child(size))
+        .child(div().w(px(56.)).text_color(p.accent).child(kind))
+        .child(div().w(px(72.)).text_color(p.ink_2).child(size))
         .child(
-            div().w(px(100.)).flex().items_center().gap_1().child(
+            div().w(px(88.)).flex().items_center().gap_1().child(
                 div()
                     .id(SharedString::from(format!("profile-upd-{name}")))
                     .px_2()
                     .py_0()
                     .rounded_md()
-                    .cursor_pointer()
                     .text_xs()
-                    .text_color(p.ink_2)
-                    .hover(|el| el.bg(p.hover).text_color(p.ink))
-                    .child("更新订阅")
+                    .when(can_upd, |el| {
+                        el.cursor_pointer()
+                            .text_color(p.ink)
+                            .hover(|el| el.bg(p.hover).text_color(p.accent))
+                    })
+                    .when(!can_upd, |el| el.text_color(p.ink_3))
+                    .child(if can_upd { "更新订阅" } else { "无 URL" })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.status_error = false;
-                            this.status = update_subscription_stub(&name_upd).into();
-                            this.regions
-                                .invalidate(RegionKind::Page, "profile_upd_stub");
+                            this.update_profile_subscription(path_upd.clone(), name_upd.clone());
                             cx.notify();
                         }),
                     ),

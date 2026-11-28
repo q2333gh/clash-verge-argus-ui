@@ -6,6 +6,7 @@
 //! P3b：`/logs` 流 + `/rules` 只读 + Home 速率环形缓冲（采样时钟）。
 //! P3c：代理模式 `PATCH /configs` · 选节点 `PUT /proxies/{group}` · 托盘 stub（壳层）。
 //! P3d：本地 Profiles 目录列表 · 真 Windows 托盘（UI 层 tray-icon）。
+//! P3e：Proxies 延迟测速 · Profiles 订阅真下载 · 系统代理（未接则 disabled 说明）。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -22,7 +23,8 @@ pub use logs::{LogPayload, LogsFeed};
 pub use mihomo::MihomoClient;
 pub use profiles::{
     ensure_profiles_dir, list_profiles, open_profile_in_editor, open_profiles_directory,
-    profiles_dir, update_subscription_stub, ProfileKind, ProfileRow,
+    profiles_dir, resolve_subscription_url, update_subscription, update_subscription_stub,
+    ProfileKind, ProfileRow, ProfileUpdateResult,
 };
 pub use settings::{
     config_dir, ensure_config_dir, load_settings, open_config_directory, open_in_external_editor,
@@ -69,7 +71,7 @@ impl ProxyMode {
     pub const ALL: [ProxyMode; 3] = [Self::Global, Self::Rule, Self::Direct];
 }
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -680,6 +682,109 @@ impl Host {
     pub fn clear_last_action(&self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.snapshot.last_action = None;
+    }
+
+    /// Proxies 延迟测速：优先按策略组 `GET /group/{g}/delay`，失败则逐节点
+    /// `GET /proxies/{name}/delay`。stub 模式本地填伪延迟。
+    ///
+    /// 返回摘要字符串供状态条；结果写入 `snapshot.proxies[*].delay_ms`。
+    pub fn test_proxies_delay(&self) -> Result<String, String> {
+        const TIMEOUT_MS: u32 = 5_000;
+        let test_url = MihomoClient::DEFAULT_DELAY_URL;
+
+        let (stub, client, groups, names) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut groups: Vec<String> =
+                g.snapshot.proxies.iter().map(|p| p.group.clone()).collect();
+            groups.sort();
+            groups.dedup();
+            let mut names: Vec<String> =
+                g.snapshot.proxies.iter().map(|p| p.name.clone()).collect();
+            names.sort();
+            names.dedup();
+            (g.snapshot.stub, g.client.clone(), groups, names)
+        };
+
+        if stub || client.is_none() {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut n = 0u32;
+            for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+                row.delay_ms = Some(20 + (i as u32 * 17) % 380);
+                n += 1;
+            }
+            let msg = format!("测速完成 (stub) · {n} 行");
+            g.snapshot.last_action = Some(ActionNotice {
+                ok: true,
+                message: msg.clone(),
+            });
+            return Ok(msg);
+        }
+
+        let client = client.ok_or_else(|| "no mihomo client".to_string())?;
+        let mut delay_map: HashMap<String, u32> = HashMap::new();
+        let mut group_ok = 0u32;
+        let mut group_fail = 0u32;
+
+        for group in &groups {
+            match client.test_group_delay(group, test_url, TIMEOUT_MS) {
+                Ok(map) => {
+                    if map.is_empty() {
+                        group_fail += 1;
+                    } else {
+                        group_ok += 1;
+                        for (k, v) in map {
+                            delay_map.insert(k, v);
+                        }
+                    }
+                }
+                Err(_) => {
+                    group_fail += 1;
+                }
+            }
+        }
+
+        // 组测速未覆盖的节点：逐个测
+        let missing: Vec<String> = names
+            .into_iter()
+            .filter(|n| !delay_map.contains_key(n))
+            .collect();
+        let mut leaf_ok = 0u32;
+        let mut leaf_fail = 0u32;
+        // 上限：避免一次卡死过久
+        for name in missing.iter().take(48) {
+            match client.test_proxy_delay(name, test_url, TIMEOUT_MS) {
+                Ok(d) => {
+                    delay_map.insert(name.clone(), d);
+                    leaf_ok += 1;
+                }
+                Err(_) => {
+                    leaf_fail += 1;
+                }
+            }
+        }
+
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut applied = 0u32;
+        for row in g.snapshot.proxies.iter_mut() {
+            if let Some(d) = delay_map.get(&row.name) {
+                row.delay_ms = Some(*d);
+                applied += 1;
+            }
+        }
+        g.proxy_refresh_countdown = 0; // 下次 tick 拉 history 对齐
+        let msg = format!(
+            "测速完成 · 写入 {applied} · group ok/fail={group_ok}/{group_fail} · leaf ok/fail={leaf_ok}/{leaf_fail}"
+        );
+        let ok = applied > 0;
+        g.snapshot.last_action = Some(ActionNotice {
+            ok,
+            message: msg.clone(),
+        });
+        if ok {
+            Ok(msg)
+        } else {
+            Err(msg)
+        }
     }
 
     /// 把当前 `HostConfig` 中可由 UI 管理的字段写入 `settings.json`。
@@ -1339,5 +1444,13 @@ mod tests {
             .filter(|p| p.group == group)
             .any(|p| p.name == name && p.selected));
         assert!(snap.last_action.as_ref().unwrap().ok);
+    }
+
+    #[test]
+    fn stub_test_proxies_delay_fills_rows() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let msg = host.test_proxies_delay().unwrap();
+        assert!(msg.contains("stub"));
+        assert!(host.snapshot().proxies.iter().all(|p| p.delay_ms.is_some()));
     }
 }

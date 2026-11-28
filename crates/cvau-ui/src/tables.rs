@@ -93,7 +93,8 @@ impl Default for VirtualTableState {
     fn default() -> Self {
         Self {
             scroll_y: 0.0,
-            row_height: 28.0,
+            // Argus light 列表密度：略紧于 28
+            row_height: 24.0,
             viewport_height: 360.0,
         }
     }

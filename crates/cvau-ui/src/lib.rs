@@ -15,6 +15,7 @@
 //! P3b：Logs `/logs` · Rules `/rules` · Home 迷你曲线。
 //! P3c：代理模式切换 · Proxies 选节点 · 托盘 stub 入口。
 //! P3d：真 Windows 托盘 · Profiles 本地目录轻量页。
+//! P3e：Proxies 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -114,6 +115,24 @@ impl Desktop {
         self.apply_action_notice();
         self.regions.invalidate(RegionKind::TableBody, "select");
         self.regions.invalidate(RegionKind::Page, "select");
+    }
+
+    /// Mihomo delay API / stub 伪延迟；结果写入列表 Delay 列。
+    pub fn test_proxies_delay(&mut self) {
+        match self.host.test_proxies_delay() {
+            Ok(msg) => {
+                self.snapshot = self.host.snapshot();
+                self.status = msg.into();
+                self.status_error = false;
+            }
+            Err(msg) => {
+                self.snapshot = self.host.snapshot();
+                self.status = msg.into();
+                self.status_error = true;
+            }
+        }
+        self.regions.invalidate(RegionKind::TableBody, "delay");
+        self.regions.invalidate(RegionKind::Page, "delay");
     }
 
     /// 处理托盘/工具栏动作：更新状态、Win32 显隐、Exit → `cx.quit()`。
@@ -818,19 +837,34 @@ impl Desktop {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("Proxies"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(format!(
-                        "virtual rows {}–{} / {} · click 选节点 · mode={}",
-                        window.first.saturating_add(1).min(total.max(1)),
-                        window.end(),
-                        total,
-                        self.snapshot.proxy_mode.as_str()
-                    ))),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(p.ink_3).child(format!(
+                                "{}–{} / {} · mode={}",
+                                window.first.saturating_add(1).min(total.max(1)),
+                                window.end(),
+                                total,
+                                self.snapshot.proxy_mode.as_str()
+                            )))
+                            .child(toolbar_btn(
+                                "btn-proxy-delay",
+                                "测速",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.test_proxies_delay();
+                                },
+                            )),
+                    ),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(p.ink_3)
-                    .child("点击行 → PUT /proxies/{group}；失败见底栏 toast/状态条"),
+                    .child("点击行选节点 · 测速 = GET /group|proxies/.../delay · 失败见底栏"),
             )
             .child(proxy_header(p))
             .child(
@@ -857,18 +891,31 @@ impl Desktop {
                         .into();
                         cx.notify();
                     }))
-                    .children(rows.into_iter().enumerate().map(|(i, row)| {
-                        let abs = window.first + i;
-                        let group = row.group.clone();
-                        let name = row.name.clone();
-                        proxy_row(abs, &row, p).on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.select_proxy_row(&group, &name);
-                                cx.notify();
-                            }),
+                    .children(if total == 0 {
+                        vec![empty_table_hint(
+                            p,
+                            "暂无代理 · 接 Mihomo 后刷新，或切 stub 看占位列表",
                         )
-                    })),
+                        .into_any_element()]
+                    } else {
+                        rows.into_iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                let abs = window.first + i;
+                                let group = row.group.clone();
+                                let name = row.name.clone();
+                                proxy_row(abs, &row, p)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.select_proxy_row(&group, &name);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect()
+                    }),
             )
     }
 
@@ -1213,11 +1260,66 @@ fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoEleme
         .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
+fn toolbar_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
+) -> impl IntoElement {
+    let id = id.into();
+    let label = label.into();
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(p.control)
+        .border_1()
+        .border_color(p.stroke)
+        .text_xs()
+        .text_color(p.ink)
+        .hover(|el| el.bg(p.accent).text_color(p.on_accent))
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                on_click(this, cx);
+                cx.notify();
+            }),
+        )
+}
+
+fn empty_table_hint(p: Palette, text: &str) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .gap_1()
+        .p_6()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.ink_2)
+                .child(text.to_string()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.ink_3)
+                .child("Argus light 空态 · 列表就绪后按因刷新"),
+        )
+}
+
 fn proxy_header(p: Palette) -> impl IntoElement {
     div()
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_xs()
         .text_color(p.ink_3)
@@ -1225,7 +1327,8 @@ fn proxy_header(p: Palette) -> impl IntoElement {
         .border_color(p.stroke)
         .rounded_md()
         .bg(p.layer_strong)
-        .child(div().w(px(48.)).child("#"))
+        .child(div().w(px(3.)))
+        .child(div().w(px(40.)).child("#"))
         .child(div().flex_1().child("Name"))
         .child(div().w(px(88.)).child("Group"))
         .child(div().w(px(72.)).child("Delay"))
@@ -1248,8 +1351,8 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::State
             row.group, row.name
         )))
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_sm()
         .cursor_pointer()
@@ -1259,11 +1362,25 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::State
         .hover(|el| el.bg(p.hover))
         .child(
             div()
-                .w(px(48.))
+                .w(px(3.))
+                .h_full()
+                .rounded_sm()
+                .when(row.selected, |el| el.bg(p.accent)),
+        )
+        .child(
+            div()
+                .w(px(40.))
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
-        .child(div().flex_1().child(row.name.clone()))
+        .child(
+            div()
+                .flex_1()
+                .when(row.selected, |el| {
+                    el.font_weight(gpui::FontWeight::MEDIUM).text_color(p.ink)
+                })
+                .child(row.name.clone()),
+        )
         .child(
             div()
                 .w(px(88.))
@@ -1276,8 +1393,8 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::State
 fn connection_header(p: Palette) -> impl IntoElement {
     div()
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_xs()
         .text_color(p.ink_3)
@@ -1285,7 +1402,7 @@ fn connection_header(p: Palette) -> impl IntoElement {
         .border_color(p.stroke)
         .rounded_md()
         .bg(p.layer_strong)
-        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(36.)).child("#"))
         .child(div().flex_1().child("Host"))
         .child(div().w(px(56.)).child("Net"))
         .child(div().w(px(96.)).child("Process"))
@@ -1298,15 +1415,16 @@ fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> i
     div()
         .id(SharedString::from(format!("conn-{}", row.id)))
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_sm()
         .border_b_1()
         .border_color(p.stroke)
+        .hover(|el| el.bg(p.hover))
         .child(
             div()
-                .w(px(40.))
+                .w(px(36.))
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
@@ -1346,8 +1464,8 @@ fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> i
 fn log_header(p: Palette) -> impl IntoElement {
     div()
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_xs()
         .text_color(p.ink_3)
@@ -1355,7 +1473,7 @@ fn log_header(p: Palette) -> impl IntoElement {
         .border_color(p.stroke)
         .rounded_md()
         .bg(p.layer_strong)
-        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(36.)).child("#"))
         .child(div().w(px(72.)).child("Level"))
         .child(div().flex_1().child("Message"))
 }
@@ -1370,15 +1488,16 @@ fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElemen
     div()
         .id(SharedString::from(format!("log-{}", row.id)))
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_sm()
         .border_b_1()
         .border_color(p.stroke)
+        .hover(|el| el.bg(p.hover))
         .child(
             div()
-                .w(px(40.))
+                .w(px(36.))
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
@@ -1394,8 +1513,8 @@ fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElemen
 fn rule_header(p: Palette) -> impl IntoElement {
     div()
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_xs()
         .text_color(p.ink_3)
@@ -1403,7 +1522,7 @@ fn rule_header(p: Palette) -> impl IntoElement {
         .border_color(p.stroke)
         .rounded_md()
         .bg(p.layer_strong)
-        .child(div().w(px(40.)).child("#"))
+        .child(div().w(px(36.)).child("#"))
         .child(div().w(px(96.)).child("Type"))
         .child(div().flex_1().child("Payload"))
         .child(div().w(px(100.)).child("Proxy"))
@@ -1413,15 +1532,16 @@ fn rule_row(index: usize, row: &cvau_host::RuleRow, p: Palette) -> impl IntoElem
     div()
         .id(SharedString::from(format!("rule-{}", row.id)))
         .flex()
-        .h(px(28.))
-        .px_3()
+        .h(px(24.))
+        .px_2()
         .items_center()
         .text_sm()
         .border_b_1()
         .border_color(p.stroke)
+        .hover(|el| el.bg(p.hover))
         .child(
             div()
-                .w(px(40.))
+                .w(px(36.))
                 .text_color(p.ink_3)
                 .child(format!("{index}")),
         )
@@ -1511,6 +1631,7 @@ pub fn run_headless_smoke(host: &Host, ticks: u32) -> String {
         .map(|p| p.name.clone())
         .unwrap_or_else(|| "node".into());
     desktop.select_proxy_row(&group, &name);
+    desktop.test_proxies_delay();
     let _ = desktop.tray.apply_logic(TrayAction::MinimizeToTray);
     desktop.navigate(Page::Profiles);
     format!(
