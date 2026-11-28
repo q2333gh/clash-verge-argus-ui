@@ -71,10 +71,10 @@ cd X:\code\clash-verge-argus-ui
 2. 侧栏：Home / Proxies / Profiles / Connections / Rules / Logs / Settings；速率同源（`rate=traffic|totals-delta|stub`）。  
 3. 顶栏：**Global / Rule / Direct** 模式切换（`PATCH /configs`）；Proxies **点行选节点**（失败见底栏）。  
 4. Home D4c：概况数字 + **迷你流量曲线** + Mode / TUN；**真 Windows 托盘**（显隐/退出）。  
-5. Settings：**系统代理**（WinINET）+ **TUN**（需管理员/wintun 时底栏提示；无核心为演示）+ **Debug overlay**（默认关）。  
+5. Settings：**系统代理**（WinINET）+ **TUN**（管理员/wintun 探测 · 可 UAC 重启 · 失败可恢复；无核心为演示）+ **Debug overlay**（默认关）。  
 6. Connections / Proxies / Logs / Rules 虚拟表；Profiles Verge 级（订阅/导入/启用热加载/删除）；Rules 外置编辑。接真源：`-MihomoUrl http://127.0.0.1:9090`。  
 
-细节：[`agentdocs/ui-polish-debug-overlay.md`](agentdocs/ui-polish-debug-overlay.md) · [`agentdocs/p3h-tun-mode.md`](agentdocs/p3h-tun-mode.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
+细节：[`agentdocs/ui-polish-debug-overlay.md`](agentdocs/ui-polish-debug-overlay.md) · [`agentdocs/p3h-tun-mode.md`](agentdocs/p3h-tun-mode.md) · [`agentdocs/p3i-tun-helper.md`](agentdocs/p3i-tun-helper.md) · [`agentdocs/windows-release.md`](agentdocs/windows-release.md)。
 
 ### UI 截图（latest）
 

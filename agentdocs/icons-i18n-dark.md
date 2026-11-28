@@ -41,7 +41,7 @@ cd X:\code\clash-verge-argus-ui
 | 基础 i18n zh-CN / en | ✅ 本轮（侧栏 + Settings 壳 + 空态）；全页文案未尽翻 |
 | Dark 快速校对 | ✅ 本轮（不破布局 / token 对比）；未做产品级暗色视觉精修 |
 | Verge 级 Profiles | ✅ 见 [`verge-profiles.md`](verge-profiles.md) |
-| TUN 自动提权 | ❌ |
+| TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md) |
 | 安装器 / 首次引导 | ❌ |
 | 测速取消 UX | ❌ |
 | 无障碍全面核验 | ❌ |
