@@ -512,7 +512,39 @@ impl Desktop {
                     ),
             )
             // —— TUN ——
-            .child(
+            .child({
+                let prereq = self.host.tun_prereq();
+                let tun_on = self.snapshot.tun_enable;
+                let status_label = if tun_on {
+                    if self.snapshot.stub && self.snapshot.debug_overlay {
+                        "ON · 演示模式".into()
+                    } else if self.snapshot.stub {
+                        "ON · 演示".into()
+                    } else {
+                        "ON".into()
+                    }
+                } else if self.snapshot.stub && self.snapshot.debug_overlay {
+                    "OFF · 演示模式".into()
+                } else {
+                    "OFF".into()
+                };
+                let switch_hint: SharedString = if self.snapshot.stub {
+                    if tun_on {
+                        "演示已开 · 未改系统网卡".into()
+                    } else {
+                        "演示模式 · 点击只改本地状态".into()
+                    }
+                } else if tun_on {
+                    "已通知核心开启 TUN".into()
+                } else if prereq.ready {
+                    "前置条件就绪 · 点击由 Mihomo 开关 TUN".into()
+                } else if !prereq.elevated && !prereq.wintun_ok {
+                    "需管理员 + wintun · 见下方按钮".into()
+                } else if !prereq.elevated {
+                    "需管理员 · 可点「以管理员重启」".into()
+                } else {
+                    "需 wintun · 可点「打开 wintun 说明」".into()
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -523,21 +555,10 @@ impl Desktop {
                     .border_color(p.stroke)
                     .bg(p.layer)
                     .child(section_title("TUN 模式", p))
+                    .child(row_label("状态", status_label, p))
                     .child(row_label(
-                        "状态",
-                        if self.snapshot.tun_enable {
-                            if self.snapshot.stub && self.snapshot.debug_overlay {
-                                "ON · 演示模式".into()
-                            } else if self.snapshot.stub {
-                                "ON · 演示".into()
-                            } else {
-                                "ON".into()
-                            }
-                        } else if self.snapshot.stub && self.snapshot.debug_overlay {
-                            "OFF · 演示模式".into()
-                        } else {
-                            "OFF".into()
-                        },
+                        "前置条件",
+                        prereq.summary.clone(),
                         p,
                     ))
                     .child(
@@ -548,11 +569,7 @@ impl Desktop {
                             .flex_wrap()
                             .child(action_btn(
                                 "btn-tun-toggle",
-                                if self.snapshot.tun_enable {
-                                    "关闭 TUN"
-                                } else {
-                                    "启用 TUN"
-                                },
+                                if tun_on { "关闭 TUN" } else { "启用 TUN" },
                                 p,
                                 cx,
                                 |this, _cx| {
@@ -562,39 +579,57 @@ impl Desktop {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(if self.snapshot.tun_enable {
-                                        p.accent
-                                    } else {
-                                        p.ink_3
-                                    })
-                                    .child(if self.snapshot.stub {
-                                        if self.snapshot.tun_enable {
-                                            "演示已开 · 未改系统网卡"
-                                        } else {
-                                            "演示模式 · 点击只改本地状态"
-                                        }
-                                    } else if self.snapshot.tun_enable {
-                                        "已通知核心开启 TUN"
-                                    } else {
-                                        "点击后由 Mihomo 开关 TUN"
-                                    }),
+                                    .text_color(if tun_on { p.accent } else { p.ink_3 })
+                                    .child(switch_hint),
                             ),
                     )
                     .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-tun-request-admin",
+                                if prereq.elevated {
+                                    "已是管理员"
+                                } else {
+                                    "以管理员重启"
+                                },
+                                p,
+                                cx,
+                                |this, cx| {
+                                    this.request_tun_admin(cx);
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-tun-wintun-help",
+                                if prereq.wintun_ok {
+                                    "wintun 已找到"
+                                } else {
+                                    "打开 wintun 说明"
+                                },
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.open_wintun_help();
+                                },
+                            )),
+                    )
+                    .child(
                         div().text_xs().text_color(p.ink_3).child(
-                            "说明：TUN 会让核心接管本机流量。Windows 上通常需要以管理员运行，\
-                             并已安装 wintun（或核心自带的等价驱动）。未接核心时仅为界面演示，不会创建虚拟网卡。\
-                             若核心因权限、驱动或配置未能开启，底栏会用提示色说明原因——属于正常反馈，不是故障恐吓。",
+                            "说明：TUN 会让核心接管本机流量。Windows 上开启前会检查管理员与 wintun.dll；\
+                             不满足时开关保持关闭，底栏提示原因——可点上方按钮补齐后再试，也可继续用系统代理。\
+                             未接核心时仅为界面演示，不会创建虚拟网卡。取消 UAC 或装驱动失败都不会改坏系统。",
                         ),
                     )
                     .when(self.snapshot.debug_overlay, |el| {
                         el.child(
                             div().text_xs().text_color(p.ink_3).child(
-                                "Debug：PATCH {\"tun\":{\"enable\":bool}} · 周期性 GET /configs 同步。",
+                                "Debug：preflight → PATCH {\"tun\":{\"enable\":bool}} · GET /configs 同步 · 无 Service Mode。",
                             ),
                         )
-                    }),
-            )
+                    })
+            })
             // —— 关于 ——
             .child(
                 div()

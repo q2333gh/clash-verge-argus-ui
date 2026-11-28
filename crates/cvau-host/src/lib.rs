@@ -10,6 +10,7 @@
 //! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
 //! P3g：tiny-skia 曲线（UI）· 测速进度/并行 · Profiles 定时刷新订阅。
 //! P3h：TUN `PATCH /configs` tun.enable · stub 本地模拟 + 管理员/驱动说明。
+//! P3i：TUN 提权 helper（探测管理员/wintun · UAC 重启 · 说明页；失败可恢复）。
 //! Profiles Verge 级：远程订阅 / 本地导入 / 启用热加载 / 删除 · subscription-userinfo。
 //! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
 
@@ -24,6 +25,8 @@ mod sys_theme;
 #[cfg(windows)]
 mod sysproxy;
 mod traffic;
+#[cfg(windows)]
+mod tun_helper;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use logs::{LogPayload, LogsFeed};
@@ -46,6 +49,8 @@ pub use sysproxy::{
     disable_system_proxy, enable_system_proxy, get_system_proxy, DEFAULT_BYPASS as SYSPROXY_BYPASS,
 };
 pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
+#[cfg(windows)]
+pub use tun_helper::TunPrereq;
 
 /// stub / 无 Mihomo 配置时的默认 HTTP 入站口（Clash 常见 7890）。
 pub const DEFAULT_MIXED_PORT: u16 = 7890;
@@ -258,6 +263,15 @@ pub struct UiSnapshot {
 pub struct ActionNotice {
     pub ok: bool,
     pub message: String,
+}
+
+/// TUN 前置条件（跨平台视图；Windows 由 `tun_helper` 填充）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunPrereqView {
+    pub elevated: bool,
+    pub wintun_ok: bool,
+    pub summary: String,
+    pub ready: bool,
 }
 
 /// Proxies 测速进度（后台线程更新；UI 轮询）。
@@ -834,9 +848,98 @@ impl Host {
             .tun_enable
     }
 
+    /// TUN 前置条件（管理员 / wintun）；Windows 真探测，其它平台恒「未就绪」。
+    pub fn tun_prereq(&self) -> TunPrereqView {
+        #[cfg(windows)]
+        {
+            let p = tun_helper::probe();
+            TunPrereqView {
+                elevated: p.elevated,
+                wintun_ok: p.wintun_ok,
+                summary: p.summarize(),
+                ready: p.ready(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            TunPrereqView {
+                elevated: false,
+                wintun_ok: false,
+                summary: "非 Windows · TUN helper 不可用".into(),
+                ready: false,
+            }
+        }
+    }
+
+    /// 以管理员重启本进程（UAC）。Ok(true)=已发起提升启动；Ok(false)=用户取消。
+    pub fn request_admin_restart(&self) -> Result<bool, String> {
+        #[cfg(windows)]
+        {
+            match tun_helper::request_admin_restart() {
+                Ok(started) => {
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let msg = if started {
+                        "已请求管理员重启（UAC）· 确认后请关闭本窗口".to_string()
+                    } else {
+                        "已取消 UAC · 未改系统，可继续用系统代理".to_string()
+                    };
+                    g.snapshot.last_action = Some(ActionNotice {
+                        ok: started,
+                        message: msg,
+                    });
+                    Ok(started)
+                }
+                Err(e) => {
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let msg = format!("提权失败（可恢复）: {e}");
+                    g.snapshot.last_action = Some(ActionNotice {
+                        ok: false,
+                        message: msg.clone(),
+                    });
+                    Err(msg)
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Err("request_admin_restart 仅 Windows".into())
+        }
+    }
+
+    /// 打开 wintun 官方说明页（浏览器）。
+    pub fn open_wintun_help(&self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            match tun_helper::open_wintun_help() {
+                Ok(()) => {
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.snapshot.last_action = Some(ActionNotice {
+                        ok: true,
+                        message: "已打开 wintun 说明页".into(),
+                    });
+                    Ok(())
+                }
+                Err(e) => {
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let msg = format!("打开说明失败（可恢复）: {e}");
+                    g.snapshot.last_action = Some(ActionNotice {
+                        ok: false,
+                        message: msg.clone(),
+                    });
+                    Err(msg)
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Err("open_wintun_help 仅 Windows".into())
+        }
+    }
+
     /// 开关 TUN（Mihomo `PATCH /configs` `tun.enable`；stub / 无核心仅改本地模拟态）。
     ///
-    /// 真核心失败时返回 Err，由 UI 钉状态条错误色。stub 成功文案会提示需管理员权限与 wintun 驱动。
+    /// 真核心开启前做管理员/wintun 预检；失败返回 Err、不翻转开关（可恢复）。
+    /// stub 成功文案会提示需管理员权限与 wintun 驱动。
     pub fn set_tun_enable(&self, enable: bool) -> Result<String, String> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.snapshot.stub || g.client.is_none() {
@@ -851,6 +954,19 @@ impl Host {
                 message: msg.clone(),
             });
             return Ok(msg);
+        }
+        // 真核心：开启前预检；关闭不拦。预检失败不 PATCH、不翻开关。
+        if enable {
+            #[cfg(windows)]
+            {
+                if let Err(e) = tun_helper::preflight_enable() {
+                    g.snapshot.last_action = Some(ActionNotice {
+                        ok: false,
+                        message: e.clone(),
+                    });
+                    return Err(e);
+                }
+            }
         }
         let client = g
             .client
@@ -872,7 +988,7 @@ impl Host {
                 Ok(msg)
             }
             Err(e) => {
-                let msg = format!("TUN 失败: {e}");
+                let msg = format!("TUN 失败（可恢复）: {e}");
                 g.snapshot.last_action = Some(ActionNotice {
                     ok: false,
                     message: msg.clone(),
@@ -1969,6 +2085,16 @@ mod tests {
         let msg = host.set_tun_enable(false).unwrap();
         assert!(msg.contains("关闭"));
         assert!(!host.tun_enabled());
+    }
+
+    #[test]
+    fn tun_prereq_probe_readable() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let p = host.tun_prereq();
+        assert!(!p.summary.is_empty());
+        // stub 开启不依赖前置条件
+        host.set_tun_enable(true).unwrap();
+        assert!(host.tun_enabled());
     }
 
     #[test]

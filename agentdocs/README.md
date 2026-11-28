@@ -12,6 +12,7 @@
 | **[verge-profiles.md](verge-profiles.md)** | Verge 级 Profiles：远程订阅 / 导入 / 启用热加载 / 删除 · userinfo · **已完成 vs 仍缺** |
 | **[icons-i18n-dark.md](icons-i18n-dark.md)** | 侧栏真图标 SVG · zh-CN/en i18n · Dark 快速校对 · **已完成 vs 仍缺** |
 | **[ui-polish-debug-overlay.md](ui-polish-debug-overlay.md)** | UI 打磨：Debug overlay 默认关 · 空态/侧栏 · TUN 说明 · **已完成 vs 仍缺** |
+| **[p3i-tun-helper.md](p3i-tun-helper.md)** | P3i：TUN 提权 helper · 管理员/wintun 探测 · UAC 重启 · Settings 联动 |
 | **[p3h-tun-mode.md](p3h-tun-mode.md)** | P3h：TUN Settings/Home 开关 · PATCH tun.enable · stub 模拟 |
 | **[p3g-curve-delay-refresh.md](p3g-curve-delay-refresh.md)** | P3g：tiny-skia 曲线 · 测速进度/并行 · Profiles 定时刷新 |
 | **[p3f-sysproxy-close-tray.md](p3f-sysproxy-close-tray.md)** | P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列 |

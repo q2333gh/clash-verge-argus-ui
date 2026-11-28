@@ -69,7 +69,7 @@ cd X:\code\clash-verge-argus-ui
 | 订阅头流量/到期 | ✅ 有则显示 |
 | D3b 外置编辑 | ✅ 保留 |
 | Verge enhance / provider 商店 | ❌ |
-| TUN 自动提权 | ❌ |
+| TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md)；无 Service Mode |
 | 安装器 / 首次引导 | ❌ |
 | 测速取消 UX | ❌ |
 | 全页 i18n / 暗色精修 | ❌ |

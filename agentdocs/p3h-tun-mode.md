@@ -1,7 +1,8 @@
 # P3h：TUN 模式开关
 
 > 基线：P3g `7d94aab` · Windows-only GPUI  
-> 非目标：安装/签名 wintun · 服务模式提权 · 完整 Verge TunViewer 字段编辑
+> 非目标：安装/签名 wintun · 服务模式提权 · 完整 Verge TunViewer 字段编辑  
+> 后续：P3i 最小提权 helper — [`p3i-tun-helper.md`](p3i-tun-helper.md)
 
 ## 完成范围
 

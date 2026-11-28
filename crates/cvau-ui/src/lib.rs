@@ -209,7 +209,7 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Toolbar, "sysproxy");
     }
 
-    /// Settings / Home：开关 TUN；失败钉状态条错误色。stub 为本地模拟。
+    /// Settings / Home：开关 TUN；失败钉状态条错误色、不翻开关（可恢复）。stub 为本地模拟。
     pub fn toggle_tun(&mut self, _persist: bool) {
         let next = !self.host.tun_enabled();
         match self.host.set_tun_enable(next) {
@@ -227,6 +227,48 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Page, "tun");
         self.regions.invalidate(RegionKind::Toolbar, "tun");
         self.regions.invalidate(RegionKind::Vitals, "tun");
+    }
+
+    /// Settings：UAC 以管理员重启；成功后退出本进程让提升实例接管。
+    pub fn request_tun_admin(&mut self, cx: &mut Context<Self>) {
+        match self.host.request_admin_restart() {
+            Ok(true) => {
+                self.snapshot = self.host.snapshot();
+                self.status = "已请求管理员重启 · 即将退出本窗口".into();
+                self.status_error = false;
+                self.regions.invalidate(RegionKind::Page, "tun-admin");
+                cx.quit();
+            }
+            Ok(false) => {
+                self.snapshot = self.host.snapshot();
+                self.status = "已取消 UAC · 未改系统".into();
+                self.status_error = false;
+                self.regions.invalidate(RegionKind::Page, "tun-admin");
+            }
+            Err(e) => {
+                self.snapshot = self.host.snapshot();
+                self.status = e.into();
+                self.status_error = true;
+                self.regions.invalidate(RegionKind::Page, "tun-admin");
+            }
+        }
+    }
+
+    /// Settings：打开 wintun 官方说明页。
+    pub fn open_wintun_help(&mut self) {
+        match self.host.open_wintun_help() {
+            Ok(()) => {
+                self.snapshot = self.host.snapshot();
+                self.status = "已打开 wintun 说明页".into();
+                self.status_error = false;
+            }
+            Err(e) => {
+                self.snapshot = self.host.snapshot();
+                self.status = e.into();
+                self.status_error = true;
+            }
+        }
+        self.regions.invalidate(RegionKind::Page, "tun-wintun");
     }
 
     /// 处理托盘/工具栏动作：更新状态、Win32 显隐、Exit → `cx.quit()`。
@@ -958,9 +1000,9 @@ impl Desktop {
                                     ),
                             )
                             .child(div().text_xs().text_color(p.ink_3).child(if debug {
-                                "与 Settings 同源 · stub 仅模拟 · 真核心需管理员/wintun"
+                                "与 Settings 同源 · stub 仅模拟 · 真核心见 TUN 提权按钮"
                             } else {
-                                "详情见 Settings · TUN"
+                                "详情见 Settings · TUN（管理员 / wintun）"
                             })),
                     ),
             )
