@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::regions::RegionKind;
-use crate::theme::Palette;
+use crate::theme::{control, radius, Palette};
 use crate::Desktop;
 
 impl Desktop {
@@ -261,9 +261,12 @@ fn profile_btn(
     let label = label.into();
     div()
         .id(id)
-        .px_2()
-        .py_1()
-        .rounded_md()
+        .h(px(control::HEIGHT_SMALL))
+        .px(px(control::PAD_X_SMALL))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
         .bg(p.control)
         .border_1()
@@ -316,7 +319,7 @@ fn profile_header(p: Palette) -> impl IntoElement {
         .text_color(p.ink_3)
         .border_1()
         .border_color(p.stroke)
-        .rounded_md()
+        .rounded(px(radius::CARD))
         .bg(p.layer_strong)
         .child(div().w(px(24.)).child("#"))
         .child(div().w(px(16.)).child(""))
@@ -325,7 +328,7 @@ fn profile_header(p: Palette) -> impl IntoElement {
         .child(div().w(px(52.)).child("Size"))
         .child(div().w(px(88.)).child("Traffic"))
         .child(div().w(px(76.)).child("Expire"))
-        .child(div().w(px(120.)).child("Actions"))
+        .child(div().w(px(168.)).child("Actions"))
 }
 
 fn profile_row(
@@ -356,7 +359,7 @@ fn profile_row(
         .h(px(24.))
         .px_2()
         .items_center()
-        .text_sm()
+        .text_xs()
         .border_b_1()
         .border_color(p.stroke)
         .when(is_active, |el| el.bg(p.selected))
@@ -409,7 +412,7 @@ fn profile_row(
         .child(div().w(px(76.)).text_xs().text_color(p.ink_2).child(expire))
         .child(
             div()
-                .w(px(120.))
+                .w(px(168.))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -456,11 +459,15 @@ fn action_chip(
 ) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
+    // Fluent small chip：与 toolbar 控件同 pad / r4 / 盒内居中
     div()
         .id(id)
-        .px_1()
-        .py_0()
-        .rounded_md()
+        .h(px(control::HEIGHT_SMALL))
+        .px(px(control::PAD_X_SMALL))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .text_xs()
         .when(enabled, |el| {
             el.cursor_pointer()
