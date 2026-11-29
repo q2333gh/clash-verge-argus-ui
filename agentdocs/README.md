@@ -50,10 +50,12 @@
 
 完整表与阶段见 [`docs/clash-verge-argus-ui-plan.md`](../docs/clash-verge-argus-ui-plan.md)。仓根 [`README.md`](../README.md) 同步同一决策。
 
-## CI
+## CI / Release / 截图
 
-- Workflow **`ci`**：Windows 上 fmt / clippy / check / test  
-- Workflow **`release-draft`**：`v*` tag → Windows exe + Release 草稿（备份）  
-- **Release 池（主路径）**：合 main 后 `.\scripts\publish-release.ps1`  
+- Workflow **`ci`**：Windows 上 fmt / clippy / check / test + **release build**  
+- Workflow **`release-draft`**：`v*` tag / `workflow_dispatch` → Windows exe + Release 草稿（备份）  
+- **Release 池（主路径）**：合 main 后 `.\scripts\publish-release.ps1` → 上传 → **本机 `dist\released\` 下载并启动**（禁止只报链接）  
+- 已有 Release：`.\scripts\launch-released.ps1`  
+- **截图历史**：[`docs/screenshot-history.md`](../docs/screenshot-history.md)  
 
 详见 [dev-loop.md §3.0](dev-loop.md) · [windows-release.md](windows-release.md)。

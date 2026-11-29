@@ -24,23 +24,43 @@
 | 何时 | 每次**功能**合入 `main` 后（纯 docs/chore 可跳过） |
 | 谁 | 本角色 / 同类 Release worker（Project 任务「Release 池」）；可与功能开发并行 |
 | 本机路径 | `X:\code\clash-verge-argus-ui`（脏工作树时用 **worktree** 从 `origin/main` 检出，勿扰并行分支） |
-| 一口令 | `.\scripts\publish-release.ps1` → draft + 上传 `cvau-<tag>-windows-x86_64.exe` |
+| 一口令 | `.\scripts\publish-release.ps1` → draft + 上传 + **本机下载启动** |
 | 正式发布 | `.\scripts\publish-release.ps1 -Publish` |
 | 指定 tag | `.\scripts\publish-release.ps1 -Tag v0.1.1` |
-| 重试 | 脚本内 build / push tag / `gh release` 默认最多 3 次 |
+| 仅下载启动 | `.\scripts\launch-released.ps1` / `-Tag v0.1.7`（已有 Release 时） |
+| 重试 | 脚本内 build / `gh release` / download 默认最多 3 次 |
 | 日志 | `agentdocs/release-logs/publish-*.log`（见该目录 README） |
+| 截图 | 发版后更新 [`docs/screenshot-history.md`](../docs/screenshot-history.md)（见 [`dev-loop.md`](dev-loop.md) §3.0.1） |
+
+### 发版后本机下载 + 启动（必做）
+
+**偏好**：GH Release 完成后，必须在 **Y9 本机**把 Windows exe 下载到本地并 **启动**，**禁止只回报下载链接**。
+
+| 项 | 约定 |
+|----|------|
+| 落盘 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` |
+| 自动 | `publish-release.ps1` 上传成功后默认 `gh release download` + `Start-Process` |
+| 跳过启动 | 仅自动化/无 GUI 时加 `-SkipLaunch`（汇报须说明未启动） |
+| 对已有 Release | `.\scripts\launch-released.ps1 -Tag v0.1.7` |
+| 验收 | 进程已起；回报 **本地路径** + Release URL（链接只作辅证） |
+
+```powershell
+# 对当前/已有 draft 立刻下载并启动（Y9）
+.\scripts\launch-released.ps1 -Tag v0.1.7
+```
 
 ### 如何召唤本 agent
 
 在 Project「Clash Verge × Argus UI」对协调者说例如：
 
-> 跑一轮 Release 池：对当前 main 打 Windows draft，上传 exe。
+> 跑一轮 Release 池：对当前 main 打 Windows draft，上传 exe，**本机下载并启动**。
 
 或新建/指派 tracker 任务 **Release 池**，绑定本类 worker。并行约定：
 
 1. **功能 worker** 只改功能分支；合 main 后**不必**自己打包。  
 2. **Release worker** 只从 **main tip** 打包发布；用 worktree，不 checkout 掉他人脏分支。  
-3. Release 失败 → 看 `agentdocs/release-logs/`，重跑 `publish-release.ps1`（可 `-SkipBuild` 若 exe 已好）。
+3. Release 失败 → 看 `agentdocs/release-logs/`，重跑 `publish-release.ps1`（可 `-SkipBuild` 若 exe 已好）。  
+4. 上传成功后若未自动启动 → 立刻 `launch-released.ps1`，勿只贴链接。
 
 ## 本地打包（仅构建）
 
@@ -61,7 +81,7 @@ cd X:\code\clash-verge-argus-ui
 just publish-release
 ```
 
-流程：`build-release.ps1` → 命名 `dist\cvau-vX.Y.Z-windows-x86_64.exe` → 推 tag → `gh release create/upload`（默认 draft）。
+流程：`build-release.ps1` → 命名 `dist\cvau-vX.Y.Z-windows-x86_64.exe` → `gh release create/upload`（默认 draft）→ **`gh release download` → `dist\released\` → 启动**。
 
 产物路径：
 
@@ -70,6 +90,7 @@ just publish-release
 | `target\release\cvau.exe` | cargo 原始输出 |
 | `dist\cvau.exe` | `build-release.ps1` 拷贝（`/dist/` 已 gitignore） |
 | `dist\cvau-vX.Y.Z-windows-x86_64.exe` | 上传用命名产物 |
+| `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` | **从 GH 下载的本机验收副本**（启动用） |
 | `agentdocs/release-logs/publish-*.log` | 本机发布日志 |
 
 ## 安装 / 运行 / 联 Mihomo
@@ -93,15 +114,17 @@ Settings / Profiles 落盘：`%LOCALAPPDATA%\clash-verge-argus-ui\`（见 P2 / P
 
 | 触发 | Runner | 步骤 |
 |------|--------|------|
-| push tag `v*` | `windows-latest` | `build-release.ps1` → 命名 exe → upload-artifact → softprops 草稿 Release |
+| push tag `v*` 或 `workflow_dispatch` | `windows-latest` | `build-release.ps1` → 命名 exe → upload-artifact → softprops 草稿 Release |
 
-**主路径是本机 Release 池**（更快、可重试）。推 tag 后 GHA 仍可能跑一轮并更新同一 draft，属备份。  
-PR / `main` 的 **`ci`** 仍只做 fmt/clippy/check/test。
+**主路径是本机 Release 池**（更快、可重试、**本机下载启动**）。推 tag 后 GHA 仍可能跑一轮并更新同一 draft，属备份。  
+PR / `main` 的 **`ci`**：fmt / clippy / check / test + **windows release build**。
 
 ## Agent 检查清单
 
 - [ ] workspace version 与拟打 tag 一致（或已 patch bump）  
 - [ ] 从 **main tip** 构建（worktree OK）  
 - [ ] `.\scripts\publish-release.ps1` 成功；日志在 `agentdocs/release-logs/`  
-- [ ] Release URL / tag / 产物名已回报协调者  
+- [ ] **本机已下载并启动** `dist\released\cvau-…exe`（或已跑 `launch-released.ps1`）；**未只报链接**  
+- [ ] Release URL / tag / **本地路径** / 产物名已回报协调者  
+- [ ] 截图历史已更新（功能/UI 时）  
 - [ ] 未改动并行功能分支工作树  
