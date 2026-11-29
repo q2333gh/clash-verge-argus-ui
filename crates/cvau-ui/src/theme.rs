@@ -45,28 +45,6 @@ impl ThemeMode {
     }
 }
 
-/// 语义色 token 键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SemanticToken {
-    Accent,
-    Upload,
-    Download,
-    Danger,
-    Warning,
-}
-
-impl SemanticToken {
-    pub fn name(self) -> &'static str {
-        match self {
-            SemanticToken::Accent => "accent",
-            SemanticToken::Upload => "upload",
-            SemanticToken::Download => "download",
-            SemanticToken::Danger => "danger",
-            SemanticToken::Warning => "warning",
-        }
-    }
-}
-
 /// 运行时调色板（数值对齐 Argus `resources/theme.json` light/dark）。
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -163,16 +141,6 @@ impl Palette {
             && self.stroke.a > 0.0
             && self.layer_strong.a > 0.0
     }
-
-    pub fn token(self, key: SemanticToken) -> Rgba {
-        match key {
-            SemanticToken::Accent => self.accent,
-            SemanticToken::Upload => self.upload,
-            SemanticToken::Download => self.download,
-            SemanticToken::Danger => self.danger,
-            SemanticToken::Warning => self.warning,
-        }
-    }
 }
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
@@ -188,11 +156,9 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
 ///
 /// - **4** Fluent 按钮/控件
 /// - **6** 卡片/行壳/导航项
-/// - **8** 菜单/对话框（`radius_lg`）
 pub mod radius {
     pub const CONTROL: f32 = 4.;
     pub const CARD: f32 = 6.;
-    pub const LG: f32 = 8.;
 }
 
 /// Fluent 控件面（对齐 Argus `button_face` / `.btn` / `.btn.small`）。
@@ -227,11 +193,6 @@ pub fn dimension(key: &str) -> Pixels {
     px(n)
 }
 
-/// 主题基础字号（theme.json `fontSize`，默认 13）。
-pub fn base_font_size() -> f32 {
-    design()["fontSize"].as_f64().unwrap_or(13.) as f32
-}
-
 /// 侧栏宽度 token（CVAU 常量，非 Argus layout 键）。
 pub fn nav_rail_width() -> Pixels {
     px(NAV_RAIL_WIDTH)
@@ -244,10 +205,17 @@ mod tests {
     #[test]
     fn light_and_dark_differ_on_accent() {
         assert_ne!(Palette::light().accent, Palette::dark().accent);
-        assert_eq!(SemanticToken::Upload.name(), "upload");
         assert_eq!(Palette::light().window_bg, rgb(0xf3f3f3));
         assert_eq!(Palette::light().upload, rgb(0x1f9d55));
         assert_eq!(Palette::dark().upload, rgb(0x4fd18b));
+    }
+
+    #[test]
+    fn theme_mode_as_str_roundtrip() {
+        for m in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
+            assert_eq!(ThemeMode::parse(m.as_str()), Some(m));
+        }
+        assert_eq!(ThemeMode::parse("nope"), None);
     }
 
     #[test]
@@ -283,12 +251,19 @@ mod tests {
         assert_eq!(f32::from(dimension("unit")), 16.);
         assert_eq!(f32::from(dimension("toolbarHeight")), 48.);
         assert_eq!(f32::from(dimension("vitalsHeight")), 128.);
-        assert_eq!(base_font_size(), 13.);
+        assert_eq!(design()["fontSize"].as_f64().unwrap_or(13.) as f32, 13.);
         assert_eq!(f32::from(nav_rail_width()), NAV_RAIL_WIDTH);
         assert_eq!(radius::CONTROL, 4.);
         assert_eq!(radius::CARD, 6.);
-        assert_eq!(radius::LG, 8.);
         assert_eq!(control::HEIGHT, 32.);
         assert_eq!(control::HEIGHT_SMALL, 24.);
+        assert_eq!(control::PAD_X, 12.);
+        assert_eq!(control::PAD_X_SMALL, 8.);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing layout token")]
+    fn dimension_panics_on_missing_key() {
+        let _ = dimension("nope");
     }
 }

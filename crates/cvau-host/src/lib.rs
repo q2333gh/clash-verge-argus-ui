@@ -304,7 +304,7 @@ impl Default for UiSnapshot {
 impl UiSnapshot {
     /// 脚手架占位快照，便于壳层联调。
     pub fn placeholder() -> Self {
-        Self {
+        let mut s = Self {
             traffic_up: 0,
             traffic_down: 0,
             up_rate: 0,
@@ -312,10 +312,10 @@ impl UiSnapshot {
             rate_source: RateSource::Stub,
             rate_history: RateHistory::new(),
             memory_bytes: 64 * 1024 * 1024,
-            proxies: stub_proxies(48),
-            connections: stub_connections(64),
-            logs: stub_logs(80),
-            rules: stub_rules(40),
+            proxies: Vec::new(),
+            connections: Vec::new(),
+            logs: Vec::new(),
+            rules: Vec::new(),
             home_show_cards: false,
             debug_overlay: false,
             system_proxy: false,
@@ -327,7 +327,31 @@ impl UiSnapshot {
             source_detail: "stub".into(),
             stub: true,
             tick: 0,
-        }
+        };
+        fill_stub_lists(&mut s);
+        s
+    }
+}
+
+fn fill_stub_lists(snap: &mut UiSnapshot) {
+    snap.proxies = stub_proxies(48);
+    snap.connections = stub_connections(64);
+    snap.logs = stub_logs(80);
+    snap.rules = stub_rules(40);
+}
+
+fn ensure_stub_lists(snap: &mut UiSnapshot) {
+    if snap.proxies.is_empty() {
+        snap.proxies = stub_proxies(48);
+    }
+    if snap.connections.is_empty() {
+        snap.connections = stub_connections(64);
+    }
+    if snap.logs.is_empty() {
+        snap.logs = stub_logs(80);
+    }
+    if snap.rules.is_empty() {
+        snap.rules = stub_rules(40);
     }
 }
 
@@ -1254,7 +1278,7 @@ impl Host {
             DataSourceKind::Stub => tick_stub(&mut g),
             DataSourceKind::Auto => {
                 if g.snapshot.active_source == ActiveSource::FallbackStub && g.fail_streak >= 3 {
-                    // 已 fallback：多数时间走 stub，偶尔重试探活（每 8 tick）
+                    // 已 fallback：需 fail_streak≥3 且 tick%8==0 才探活（防 thrash）
                     if g.snapshot.tick % 8 == 0 {
                         if let Some(ref client) = g.client.clone() {
                             if client.probe().is_ok() {
@@ -1337,10 +1361,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
             g.snapshot.stub = true;
             g.snapshot.rate_source = RateSource::Stub;
             g.snapshot.source_detail = "forced stub".into();
-            g.snapshot.proxies = stub_proxies(48);
-            g.snapshot.connections = stub_connections(64);
-            g.snapshot.logs = stub_logs(80);
-            g.snapshot.rules = stub_rules(40);
+            fill_stub_lists(&mut g.snapshot);
             g.mihomo_last_up = None;
             g.mihomo_last_down = None;
             g.mihomo_last_at = None;
@@ -1367,10 +1388,7 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
                         g.snapshot.rate_source = RateSource::Stub;
                         g.snapshot.source_detail =
                             format!("fallback-stub · Mihomo 不可用 ({}): {e}", client.base());
-                        g.snapshot.proxies = stub_proxies(48);
-                        g.snapshot.connections = stub_connections(64);
-                        g.snapshot.logs = stub_logs(80);
-                        g.snapshot.rules = stub_rules(40);
+                        fill_stub_lists(&mut g.snapshot);
                     } else {
                         g.snapshot.active_source = ActiveSource::Mihomo;
                         g.snapshot.stub = false;
@@ -1584,18 +1602,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     g.last_down = g.snapshot.traffic_down;
     g.last_sample = Instant::now();
 
-    if g.snapshot.proxies.is_empty() {
-        g.snapshot.proxies = stub_proxies(48);
-    }
-    if g.snapshot.connections.is_empty() {
-        g.snapshot.connections = stub_connections(64);
-    }
-    if g.snapshot.logs.is_empty() {
-        g.snapshot.logs = stub_logs(80);
-    }
-    if g.snapshot.rules.is_empty() {
-        g.snapshot.rules = stub_rules(40);
-    }
+    ensure_stub_lists(&mut g.snapshot);
 
     let t = g.snapshot.tick;
     for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
@@ -2119,6 +2126,70 @@ mod tests {
         }
         assert_eq!(h.len(), RATE_HISTORY_CAP);
         assert_eq!(h.max_rate(), 199 * 3);
+    }
+
+    /// FIFO：溢出后保留最新 CAP 个样本。
+    #[test]
+    fn rate_history_fifo_keeps_newest() {
+        let mut h = RateHistory::new();
+        let n = RATE_HISTORY_CAP + 7;
+        for i in 0..n {
+            h.push(i as u64, 0);
+        }
+        let samples: Vec<_> = h.iter().collect();
+        assert_eq!(samples.len(), RATE_HISTORY_CAP);
+        assert_eq!(samples[0].0, 7);
+        assert_eq!(samples[RATE_HISTORY_CAP - 1].0, (n - 1) as u64);
+    }
+
+    #[test]
+    fn placeholder_debug_overlay_off() {
+        assert!(!UiSnapshot::placeholder().debug_overlay);
+    }
+
+    /// 叶节点测速：take(LEAF_CAP) 后长度 ≤ 48；chunks 步长 = PARALLEL。
+    #[test]
+    fn delay_leaf_cap_chunking_property() {
+        let names: Vec<String> = (0..100).map(|i| format!("n{i}")).collect();
+        let capped: Vec<_> = names.iter().take(DELAY_TEST_LEAF_CAP).collect();
+        assert_eq!(capped.len(), DELAY_TEST_LEAF_CAP);
+        let mut chunks = 0usize;
+        for chunk in capped.chunks(DELAY_TEST_PARALLEL) {
+            assert!(chunk.len() <= DELAY_TEST_PARALLEL);
+            assert!(!chunk.is_empty());
+            chunks += 1;
+        }
+        assert_eq!(chunks, DELAY_TEST_LEAF_CAP.div_ceil(DELAY_TEST_PARALLEL));
+    }
+
+    /// 文档化：Auto 探活门控 = FallbackStub ∧ fail_streak≥3 ∧ tick%8==0。
+    #[test]
+    fn fail_streak_reprobe_gate_predicate() {
+        fn should_reprobe(fallback: bool, fail_streak: u32, tick: u64) -> bool {
+            fallback && fail_streak >= 3 && tick % 8 == 0
+        }
+        assert!(!should_reprobe(true, 2, 8));
+        assert!(!should_reprobe(true, 3, 7));
+        assert!(!should_reprobe(false, 9, 8));
+        assert!(should_reprobe(true, 3, 8));
+        assert!(should_reprobe(true, 9, 16));
+    }
+
+    /// totals 回退时用 saturating_sub，计数器重置不会 underflow。
+    #[test]
+    fn totals_delta_saturating_on_reset() {
+        let prev = 1_000u64;
+        let reset = 10u64;
+        assert_eq!(reset.saturating_sub(prev), 0);
+        assert_eq!(prev.saturating_sub(prev), 0);
+        assert_eq!(2_000u64.saturating_sub(prev), 1_000);
+    }
+
+    #[test]
+    fn rate_source_labels() {
+        assert_eq!(RateSource::TrafficStream.as_str(), "traffic");
+        assert_eq!(RateSource::TotalsDelta.as_str(), "totals-delta");
+        assert_eq!(RateSource::Stub.as_str(), "stub");
     }
 
     /// 不变量：测速并行/叶上限为正且并行 ≤ 叶上限。

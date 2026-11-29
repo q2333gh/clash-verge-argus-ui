@@ -877,6 +877,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reject_html_body_table() {
+        assert!(reject_html_body("", "h").is_err());
+        assert!(reject_html_body("<!DOCTYPE html><html>", "h").is_err());
+        assert!(reject_html_body("<HTML><body>", "h").is_err());
+        assert!(reject_html_body("proxies:\n  - name: a\n", "h").is_ok());
+    }
+
     /// 回归：userinfo 乱序/空白/未知键可解析。
     #[test]
     fn parse_userinfo_messy_header() {

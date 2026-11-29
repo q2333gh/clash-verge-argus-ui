@@ -25,5 +25,6 @@
   "empty.proxies.hint": "Connect a Mihomo core to list nodes",
   "empty.proxies.hint_debug": "Refresh after Mihomo, or switch to stub for placeholders",
   "empty.profiles.title": "No profiles yet",
-  "empty.profiles.hint": "Copy a subscription URL then Add, or Import a local yaml/json."
+  "empty.profiles.hint": "Copy a subscription URL then Add, or Import a local yaml/json.",
+  "__test.en_only": "EN_ONLY"
 }

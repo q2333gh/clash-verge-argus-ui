@@ -171,4 +171,15 @@ mod tests {
         assert!(ledger.count(RegionKind::Toolbar) >= 1);
         assert_eq!(ledger.count(RegionKind::Navigation), 0);
     }
+
+    #[test]
+    fn reasons_cap_at_32() {
+        let mut ledger = RegionLedger::new();
+        for i in 0..40 {
+            ledger.invalidate(RegionKind::Vitals, &format!("r{i}"));
+        }
+        assert_eq!(ledger.last_reasons().len(), 32);
+        assert!(ledger.last_reasons()[0].contains("r8"));
+        assert!(ledger.last_reasons().last().unwrap().contains("r39"));
+    }
 }
