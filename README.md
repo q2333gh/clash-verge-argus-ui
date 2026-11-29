@@ -1,4 +1,4 @@
-# Clash Verge × Argus UI
+﻿# Clash Verge × Argus UI
 
 **Windows-only**：以 **Argus（GPUI）** 为 UI 真源，重做 Clash Verge Rev 的 Windows UI 层。
 
@@ -78,9 +78,9 @@ cd X:\code\clash-verge-argus-ui
 
 ### UI 截图（latest）
 
-![主页 · Argus light（token tighten / v0.1.3）](docs/screenshots/latest.png)
+![主页 · Argus light（slim invariants / v0.1.6）](docs/screenshots/latest.png)
 
-历史版本与里程碑截图： **[截图历史](docs/screenshot-history.md)**（含 `v0.1.3.png` 等可浏览条目）。
+历史版本与里程碑截图： **[截图历史](docs/screenshot-history.md)**（含 `v0.1.6.png` 等可浏览条目）。
 
 ## 仓库布局
 
