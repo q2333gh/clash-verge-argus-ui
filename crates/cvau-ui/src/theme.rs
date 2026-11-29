@@ -3,10 +3,11 @@
 //! 数值对照本机 Argus clone：`resources/theme.json`（light/dark）。
 //! **默认 light**（非暗色优先）。
 //!
-//! 布局尺寸经 [`design`] / [`dimension`] 读 `layout.*`；圆角/控件面与 Argus
-//! Fluent 约定对齐（r4 控件、r6 卡片、r8 飞层），见 [`radius`] / [`control`]。
+//! 布局尺寸经 [`design`] / [`dimension`] 读 `layout.*`；色板经 [`token`] /
+//! [`parse_color`] 从同文件 light/dark 解析（不再硬编码 hex）。
+//! 圆角/控件面与 Argus Fluent 约定对齐（r4 控件、r6 卡片、r8 飞层），见 [`radius`] / [`control`]。
 
-use gpui::{px, rgb, Pixels, Rgba};
+use gpui::{div, px, rgb, Div, Pixels, Rgba, Styled};
 use serde_json::Value;
 
 /// 主题模式。默认 [`ThemeMode::Light`]（Argus 浅色观感）。
@@ -45,7 +46,7 @@ impl ThemeMode {
     }
 }
 
-/// 运行时调色板（数值对齐 Argus `resources/theme.json` light/dark）。
+/// 运行时调色板（色值从 `resources/theme.json` light/dark 解析）。
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub accent: Rgba,
@@ -58,6 +59,8 @@ pub struct Palette {
     pub layer_strong: Rgba,
     pub hover: Rgba,
     pub stroke: Rgba,
+    /// Fluent `--stroke-strong`（底边 / 强调描边）。
+    pub stroke_strong: Rgba,
     pub control: Rgba,
     /// 选中行：accent @ 15%（Argus `table_active`）。
     pub selected: Rgba,
@@ -65,51 +68,42 @@ pub struct Palette {
     pub download: Rgba,
     pub danger: Rgba,
     pub warning: Rgba,
+    /// 叠在 1px stroke 底边之上，合成 `--stroke-strong` 观感（Argus `control_edge`）。
+    pub control_edge: Rgba,
 }
 
 impl Palette {
-    /// Argus light：`accent` 系统蓝 · `upload`≈net 绿 · `download`≈cpu 青。
+    /// Argus light：从 theme.json `light` 解析。
     pub fn light() -> Self {
-        Self {
-            accent: rgb(0x0067c0),
-            on_accent: rgb(0xffffff),
-            ink: rgb(0x1b1c22),
-            ink_2: rgb(0x5b5f6d),
-            ink_3: rgb(0x8e92a0),
-            window_bg: rgb(0xf3f3f3),
-            // theme.json: layer 0.5 / layer-strong 0.78（无 Mica 时叠在 window-bg 上）
-            layer: rgba(255, 255, 255, 0.5),
-            layer_strong: rgba(255, 255, 255, 0.78),
-            hover: rgba(0, 0, 0, 0.04),
-            stroke: rgba(0, 0, 0, 0.075),
-            control: rgba(255, 255, 255, 0.72),
-            selected: rgba(0x00, 0x67, 0xc0, 0.15),
-            upload: rgb(0x1f9d55),   // net
-            download: rgb(0x0a8bbd), // cpu
-            danger: rgb(0xc42b1c),
-            warning: rgb(0xc27a00), // io
-        }
+        Self::from_mode(false)
     }
 
-    /// Argus dark 对照。
+    /// Argus dark：从 theme.json `dark` 解析。
     pub fn dark() -> Self {
+        Self::from_mode(true)
+    }
+
+    fn from_mode(dark: bool) -> Self {
+        let accent = token("accent", dark);
         Self {
-            accent: rgb(0x4cc2ff),
-            on_accent: rgb(0x00213b),
-            ink: rgb(0xf1f2f6),
-            ink_2: rgb(0xa9adbb),
-            ink_3: rgb(0x6f7384),
-            window_bg: rgb(0x202020),
-            layer: rgba(255, 255, 255, 0.035),
-            layer_strong: rgba(255, 255, 255, 0.06),
-            hover: rgba(255, 255, 255, 0.045),
-            stroke: rgba(255, 255, 255, 0.07),
-            control: rgba(255, 255, 255, 0.06),
-            selected: rgba(0x4c, 0xc2, 0xff, 0.15),
-            upload: rgb(0x4fd18b),   // net
-            download: rgb(0x46cff4), // cpu
-            danger: rgb(0xff6a5c),
-            warning: rgb(0xf4b446), // io
+            accent,
+            on_accent: token("on-accent", dark),
+            ink: token("ink", dark),
+            ink_2: token("ink-2", dark),
+            ink_3: token("ink-3", dark),
+            window_bg: token("window-bg", dark),
+            layer: token("layer", dark),
+            layer_strong: token("layer-strong", dark),
+            hover: token("hover", dark),
+            stroke: token("stroke", dark),
+            stroke_strong: token("stroke-strong", dark),
+            control: token("control", dark),
+            selected: with_alpha(accent, 0.15),
+            upload: token("net", dark),
+            download: token("cpu", dark),
+            danger: token("danger", dark),
+            warning: token("io", dark),
+            control_edge: remainder(token("stroke", dark), token("stroke-strong", dark)),
         }
     }
 
@@ -134,25 +128,76 @@ impl Palette {
             > self.window_bg.r + self.window_bg.g + self.window_bg.b
             && self.stroke.a > 0.0
             && self.layer_strong.a > 0.0
+            && self.stroke_strong.a > self.stroke.a
+            && self.control_edge.a > 0.0
     }
 }
 
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
+/// Fluent 控件底边强化条（对齐 Argus `widgets::control_edge`）。
+///
+/// 父级需 `.relative()`；叠在 1px `border` 底边之上。
+pub fn control_edge(p: &Palette) -> Div {
+    div()
+        .absolute()
+        .left(px(3.))
+        .right(px(3.))
+        .bottom(px(-1.))
+        .h(px(1.))
+        .bg(p.control_edge)
+}
+
+/// `name` over `under` 的剩余 alpha：两色同通道、不同透明度时合成 stroke-strong。
+fn remainder(under: Rgba, over: Rgba) -> Rgba {
     Rgba {
-        r: r as f32 / 255.0,
-        g: g as f32 / 255.0,
-        b: b as f32 / 255.0,
-        a,
+        a: 1. - (1. - over.a) / (1. - under.a).max(1e-6),
+        ..over
     }
+}
+
+fn with_alpha(c: Rgba, a: f32) -> Rgba {
+    Rgba { a, ..c }
+}
+
+/// theme.json 色值：`#rrggbb` 或 `rgb(r g b / a)`。
+pub fn parse_color(css: &str) -> Rgba {
+    if let Some(hex) = css.strip_prefix('#') {
+        return rgb(u32::from_str_radix(hex, 16).expect("theme hex color"));
+    }
+    let components = css
+        .strip_prefix("rgb(")
+        .and_then(|s| s.strip_suffix(')'))
+        .expect("theme RGB color")
+        .split_whitespace()
+        .filter(|p| *p != "/")
+        .map(|p| p.parse::<f32>().expect("theme color component"))
+        .collect::<Vec<_>>();
+    Rgba {
+        r: components[0] / 255.,
+        g: components[1] / 255.,
+        b: components[2] / 255.,
+        a: components.get(3).copied().unwrap_or(1.),
+    }
+}
+
+/// 当前模式的语义色 token（缺 dark 键时回退 light）。
+pub fn token(name: &str, dark: bool) -> Rgba {
+    let design = design();
+    let css = design[if dark { "dark" } else { "light" }][name]
+        .as_str()
+        .or_else(|| design["light"][name].as_str())
+        .unwrap_or_else(|| panic!("theme token: {name}"));
+    parse_color(css)
 }
 
 /// 圆角分级（Argus 代码约定；不在 theme.json 内）。
 ///
 /// - **4** Fluent 按钮/控件
 /// - **6** 卡片/行壳/导航项
+/// - **8** 飞层/菜单/对话框（`radius_lg`）
 pub mod radius {
     pub const CONTROL: f32 = 4.;
     pub const CARD: f32 = 6.;
+    pub const LG: f32 = 8.;
 }
 
 /// Fluent 控件面（对齐 Argus `button_face` / `.btn` / `.btn.small`）。
@@ -170,7 +215,7 @@ pub mod control {
 /// CVAU 侧栏宽度（产品选型；Argus 的 `deviceRailWidth`=248 是另一条轨）。
 pub const NAV_RAIL_WIDTH: f32 = 176.;
 
-/// 编译期嵌入的 `resources/theme.json`（与 Argus SoT 镜像）。
+/// 编译期嵌入的 `resources/theme.json`（与 Argus SoT 对齐）。
 pub fn design() -> &'static Value {
     static DESIGN: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     DESIGN.get_or_init(|| {
@@ -187,6 +232,34 @@ pub fn dimension(key: &str) -> Pixels {
     px(n)
 }
 
+/// `fontSize`（pt 语义；Argus 正文 13）。
+pub fn font_size() -> f32 {
+    design()["fontSize"].as_f64().unwrap_or(13.) as f32
+}
+
+/// `lineHeight` 倍数（Argus 1.4）。
+pub fn line_height_factor() -> f32 {
+    design()["lineHeight"].as_f64().unwrap_or(1.4) as f32
+}
+
+/// `fonts.sans[0]` — 界面主字体。
+pub fn font_sans() -> &'static str {
+    design()["fonts"]["sans"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or("Segoe UI Variable Text")
+}
+
+/// `fonts.mono[0]` — 等宽（日志 / 调试）。
+pub fn font_mono() -> &'static str {
+    design()["fonts"]["mono"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or("Cascadia Mono")
+}
+
 /// 侧栏宽度 token（CVAU 常量，非 Argus layout 键）。
 pub fn nav_rail_width() -> Pixels {
     px(NAV_RAIL_WIDTH)
@@ -199,9 +272,31 @@ mod tests {
     #[test]
     fn light_and_dark_differ_on_accent() {
         assert_ne!(Palette::light().accent, Palette::dark().accent);
-        assert_eq!(Palette::light().window_bg, rgb(0xf3f3f3));
-        assert_eq!(Palette::light().upload, rgb(0x1f9d55));
-        assert_eq!(Palette::dark().upload, rgb(0x4fd18b));
+        assert_eq!(Palette::light().window_bg, parse_color("#f3f3f3"));
+        assert_eq!(Palette::light().upload, parse_color("#1f9d55"));
+        assert_eq!(Palette::dark().upload, parse_color("#4fd18b"));
+    }
+
+    #[test]
+    fn palette_matches_theme_json_tokens() {
+        let light = Palette::light();
+        assert_eq!(light.accent, token("accent", false));
+        assert_eq!(light.ink, token("ink", false));
+        assert_eq!(light.stroke_strong, token("stroke-strong", false));
+        assert_eq!(light.download, token("cpu", false));
+        let dark = Palette::dark();
+        assert_eq!(dark.accent, token("accent", true));
+        assert_eq!(dark.danger, token("danger", true));
+        assert!(dark.control_edge.a > 0.0);
+        assert!(dark.stroke_strong.a > dark.stroke.a);
+    }
+
+    #[test]
+    fn parse_color_hex_and_rgb() {
+        assert_eq!(parse_color("#0067c0"), rgb(0x0067c0));
+        let layer = parse_color("rgb(255 255 255 / 0.5)");
+        assert!((layer.r - 1.0).abs() < 1e-6);
+        assert!((layer.a - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -245,10 +340,14 @@ mod tests {
         assert_eq!(f32::from(dimension("unit")), 16.);
         assert_eq!(f32::from(dimension("toolbarHeight")), 48.);
         assert_eq!(f32::from(dimension("vitalsHeight")), 128.);
-        assert_eq!(design()["fontSize"].as_f64().unwrap_or(13.) as f32, 13.);
+        assert_eq!(font_size(), 13.);
+        assert!((line_height_factor() - 1.4).abs() < 1e-6);
+        assert_eq!(font_sans(), "Segoe UI Variable Text");
+        assert_eq!(font_mono(), "Cascadia Mono");
         assert_eq!(f32::from(nav_rail_width()), NAV_RAIL_WIDTH);
         assert_eq!(radius::CONTROL, 4.);
         assert_eq!(radius::CARD, 6.);
+        assert_eq!(radius::LG, 8.);
         assert_eq!(control::HEIGHT, 32.);
         assert_eq!(control::HEIGHT_SMALL, 24.);
         assert_eq!(control::PAD_X, 12.);
@@ -259,5 +358,10 @@ mod tests {
     #[should_panic(expected = "missing layout token")]
     fn dimension_panics_on_missing_key() {
         let _ = dimension("nope");
+    }
+
+    #[test]
+    fn control_edge_element_builds() {
+        let _: Div = control_edge(&Palette::light());
     }
 }

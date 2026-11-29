@@ -65,10 +65,12 @@ impl RegionLedger {
 
     /// 应用 tick 的按因失效（对齐 Argus RegionLedger）。
     ///
+    /// Soft arch invariants（测于 `traffic_tick_skips_navigation_and_toolbar` 等）：
     /// - traffic → Vitals（侧栏迷你速率与概况带读同一 `UiSnapshot`，无第二路订阅；
     ///   账本仍只记 Vitals，避免 traffic 误伤 Navigation）
     /// - proxy / connections / logs / rules 行值 → TableBody
     /// - 结构变化 → Page
+    /// - mode → Toolbar only（不误伤 Navigation）
     pub fn apply_tick(&mut self, outcome: &TickOutcome) {
         if outcome.traffic_changed {
             self.invalidate(RegionKind::Vitals, "traffic");

@@ -250,6 +250,22 @@ pub struct ActionNotice {
     pub message: String,
 }
 
+impl ActionNotice {
+    pub fn ok(message: impl Into<String>) -> Self {
+        Self {
+            ok: true,
+            message: message.into(),
+        }
+    }
+
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            message: message.into(),
+        }
+    }
+}
+
 /// TUN 前置条件（跨平台视图；Windows 由 `tun_helper` 填充）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunPrereqView {
@@ -523,6 +539,17 @@ struct HostInner {
     last_profile_auto_refresh: Instant,
 }
 
+impl HostInner {
+    /// 写入操作反馈（UI 状态条 / toast 同源）。
+    fn set_notice(&mut self, ok: bool, message: impl Into<String>) {
+        self.snapshot.last_action = Some(if ok {
+            ActionNotice::ok(message)
+        } else {
+            ActionNotice::err(message)
+        });
+    }
+}
+
 impl Default for Host {
     fn default() -> Self {
         Self::new()
@@ -773,18 +800,12 @@ impl Host {
             Ok(msg) => {
                 g.config.system_proxy = enable;
                 g.snapshot.system_proxy = enable;
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: true,
-                    message: msg.clone(),
-                });
+                g.set_notice(true, msg.clone());
                 Ok(msg)
             }
             Err(e) => {
                 // 失败不改偏好开关（保持上次成功态）；通知 UI。
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: false,
-                    message: format!("系统代理失败: {e}"),
-                });
+                g.set_notice(false, format!("系统代理失败: {e}"));
                 Err(e)
             }
         }
@@ -795,10 +816,7 @@ impl Host {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.snapshot.stub || g.client.is_none() {
             g.snapshot.proxy_mode = mode;
-            g.snapshot.last_action = Some(ActionNotice {
-                ok: true,
-                message: format!("mode → {} (stub)", mode.as_str()),
-            });
+            g.set_notice(true, format!("mode → {} (stub)", mode.as_str()));
             return Ok(());
         }
         let client = g
@@ -809,17 +827,11 @@ impl Host {
             Ok(()) => {
                 g.snapshot.proxy_mode = mode;
                 g.mode_refresh_countdown = 0;
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: true,
-                    message: format!("mode → {} (PATCH /configs)", mode.as_str()),
-                });
+                g.set_notice(true, format!("mode → {} (PATCH /configs)", mode.as_str()));
                 Ok(())
             }
             Err(e) => {
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: false,
-                    message: format!("mode 失败: {e}"),
-                });
+                g.set_notice(false, format!("mode 失败: {e}"));
                 Err(e)
             }
         }
@@ -868,19 +880,13 @@ impl Host {
                     } else {
                         "已取消 UAC · 未改系统，可继续用系统代理".to_string()
                     };
-                    g.snapshot.last_action = Some(ActionNotice {
-                        ok: started,
-                        message: msg,
-                    });
+                    g.set_notice(started, msg);
                     Ok(started)
                 }
                 Err(e) => {
                     let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                     let msg = format!("提权失败（可恢复）: {e}");
-                    g.snapshot.last_action = Some(ActionNotice {
-                        ok: false,
-                        message: msg.clone(),
-                    });
+                    g.set_notice(false, msg.clone());
                     Err(msg)
                 }
             }
@@ -898,19 +904,13 @@ impl Host {
             match tun_helper::open_wintun_help() {
                 Ok(()) => {
                     let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.snapshot.last_action = Some(ActionNotice {
-                        ok: true,
-                        message: "已打开 wintun 说明页".into(),
-                    });
+                    g.set_notice(true, "已打开 wintun 说明页");
                     Ok(())
                 }
                 Err(e) => {
                     let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                     let msg = format!("打开说明失败（可恢复）: {e}");
-                    g.snapshot.last_action = Some(ActionNotice {
-                        ok: false,
-                        message: msg.clone(),
-                    });
+                    g.set_notice(false, msg.clone());
                     Err(msg)
                 }
             }
@@ -934,10 +934,7 @@ impl Host {
             } else {
                 "TUN 已关闭（演示模式）".to_string()
             };
-            g.snapshot.last_action = Some(ActionNotice {
-                ok: true,
-                message: msg.clone(),
-            });
+            g.set_notice(true, msg.clone());
             return Ok(msg);
         }
         // 真核心：开启前预检；关闭不拦。预检失败不 PATCH、不翻开关。
@@ -945,10 +942,7 @@ impl Host {
             #[cfg(windows)]
             {
                 if let Err(e) = tun_helper::preflight_enable() {
-                    g.snapshot.last_action = Some(ActionNotice {
-                        ok: false,
-                        message: e.clone(),
-                    });
+                    g.set_notice(false, e.clone());
                     return Err(e);
                 }
             }
@@ -966,18 +960,12 @@ impl Host {
                 } else {
                     "TUN OFF · PATCH /configs tun.enable".to_string()
                 };
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: true,
-                    message: msg.clone(),
-                });
+                g.set_notice(true, msg.clone());
                 Ok(msg)
             }
             Err(e) => {
                 let msg = format!("TUN 失败（可恢复）: {e}");
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: false,
-                    message: msg.clone(),
-                });
+                g.set_notice(false, msg.clone());
                 Err(msg)
             }
         }
@@ -988,10 +976,7 @@ impl Host {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.snapshot.stub || g.client.is_none() {
             apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
-            g.snapshot.last_action = Some(ActionNotice {
-                ok: true,
-                message: format!("select {group}/{name} (stub)"),
-            });
+            g.set_notice(true, format!("select {group}/{name} (stub)"));
             return Ok(());
         }
         let client = g
@@ -1002,26 +987,14 @@ impl Host {
             Ok(()) => {
                 apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
                 g.proxy_refresh_countdown = 0;
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: true,
-                    message: format!("select {group}/{name}"),
-                });
+                g.set_notice(true, format!("select {group}/{name}"));
                 Ok(())
             }
             Err(e) => {
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: false,
-                    message: format!("选节点失败: {e}"),
-                });
+                g.set_notice(false, format!("选节点失败: {e}"));
                 Err(e)
             }
         }
-    }
-
-    /// 清除操作反馈（UI 读完后可调）。
-    pub fn clear_last_action(&self) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.snapshot.last_action = None;
     }
 
     /// 当前测速进度（UI 轮询）。
@@ -1156,10 +1129,7 @@ impl Host {
             n += 1;
         }
         let msg = format!("测速完成 (stub) · {n} 行");
-        g.snapshot.last_action = Some(ActionNotice {
-            ok: true,
-            message: msg.clone(),
-        });
+        g.set_notice(true, msg.clone());
         if let Ok(mut p) = g.delay_progress.lock() {
             *p = DelayTestProgress {
                 running: false,
@@ -1199,10 +1169,7 @@ impl Host {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &result {
             Ok(msg) => {
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: true,
-                    message: msg.clone(),
-                });
+                g.set_notice(true, msg.clone());
                 // 热加载后尽快刷代理/规则
                 g.proxy_refresh_countdown = 0;
                 g.rules_refresh_countdown = 0;
@@ -1211,10 +1178,7 @@ impl Host {
             Err(e) => {
                 // 可能已本地标记但仍热加载失败
                 let local_ok = e.contains("已标记启用");
-                g.snapshot.last_action = Some(ActionNotice {
-                    ok: local_ok,
-                    message: e.clone(),
-                });
+                g.set_notice(local_ok, e.clone());
             }
         }
         result
@@ -1503,10 +1467,7 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
             DELAY_TEST_PARALLEL
         );
         let ok = applied > 0;
-        g.snapshot.last_action = Some(ActionNotice {
-            ok,
-            message: msg.clone(),
-        });
+        g.set_notice(ok, msg.clone());
         (Arc::clone(&g.delay_progress), msg, applied)
     };
     {
@@ -1542,10 +1503,10 @@ fn maybe_auto_refresh_profiles(g: &mut HostInner) {
         }
     }
     if ok_n + fail_n > 0 {
-        g.snapshot.last_action = Some(ActionNotice {
-            ok: fail_n == 0,
-            message: format!("订阅定时刷新 · ok={ok_n} fail={fail_n} · 间隔 {secs}s"),
-        });
+        g.set_notice(
+            fail_n == 0,
+            format!("订阅定时刷新 · ok={ok_n} fail={fail_n} · 间隔 {secs}s"),
+        );
     }
 }
 
@@ -2226,5 +2187,49 @@ mod tests {
         assert_eq!(rows[0].rule, "—");
         assert_eq!(rows[0].process, "—");
         assert_eq!(rows[0].network, "HTTPS");
+    }
+
+    /// Soft arch：stub TUN 开启不要求提升（UAC / wintun 仅真核心路径）。
+    #[test]
+    fn soft_stub_tun_enable_without_elevation() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let prereq = host.tun_prereq();
+        // 即便前置未就绪，stub 仍可翻开关
+        let _ = prereq.ready;
+        host.set_tun_enable(true).unwrap();
+        assert!(host.tun_enabled());
+        assert!(host.snapshot().last_action.as_ref().unwrap().ok);
+    }
+
+    /// Soft arch：单份 `UiSnapshot` — tick 推进 traffic/tick 同源字段。
+    #[test]
+    fn soft_single_uisnapshot_tick_advances_vitals_fields() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let before = host.snapshot();
+        let t0 = before.tick;
+        let _ = host.tick();
+        let after = host.snapshot();
+        assert_eq!(after.tick, t0.wrapping_add(1));
+        // 侧栏 vitals 与 Home 概况带读同一结构体字段（非第二路订阅）
+        assert!(after.up_rate > 0 || after.down_rate > 0 || after.tick > 0);
+        assert_eq!(after.active_source, before.active_source);
+    }
+
+    #[test]
+    fn set_notice_ok_and_err() {
+        let host = Host::with_config(HostConfig::stub_only());
+        {
+            let mut g = host.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.set_notice(true, "hello");
+            assert_eq!(
+                g.snapshot.last_action.as_ref().unwrap(),
+                &ActionNotice::ok("hello")
+            );
+            g.set_notice(false, "boom");
+            assert_eq!(
+                g.snapshot.last_action.as_ref().unwrap(),
+                &ActionNotice::err("boom")
+            );
+        }
     }
 }

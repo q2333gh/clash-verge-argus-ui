@@ -27,7 +27,7 @@ fn settings_section(p: Palette) -> gpui::Div {
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded_md()
+        .rounded(px(radius::CARD))
         .border_1()
         .border_color(p.stroke)
         .bg(p.layer)
