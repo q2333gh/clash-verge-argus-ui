@@ -1,8 +1,16 @@
-# UI 截图历史
+﻿# UI 截图历史
 
 按版本浏览 Clash Verge × Argus UI 的主界面截图（Windows · Argus light 默认）。
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
+
+## v0.1.6 — slim invariants（#22+#23）
+
+基线：`45fd014` · 2026-11-29 · Home（light）· stub 数据源
+
+![v0.1.6 Home light](screenshots/v0.1.6.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
 
 ## v0.1.3 — token tighten（geometry → Argus layout/radius）
 
@@ -10,7 +18,7 @@
 
 ![v0.1.3 Home light](screenshots/v0.1.3.png)
 
-同帧副本：[`latest.png`](screenshots/latest.png)
+（历史帧；当前 latest 见上方 v0.1.6）
 
 ## 里程碑截图（未挂版本号）
 
