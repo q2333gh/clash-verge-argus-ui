@@ -4,13 +4,21 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.9 — smooth ECG traffic curves（#29+#31）
+
+基线：Hermite cubic densify · 2026-11-29 · Home（light）· Auto→fallback-stub（Y9 external-controller 关）
+
+![v0.1.9 Home light](screenshots/v0.1.9.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+Traffic 位图：Hermite cubic densify + area（Argus 取向）；不再显示块字符条。
+
 ## v0.1.8 — theme.json palette + Fluent tokens（#28）
 
 基线：`7f99982` · 2026-11-29 · Home（light）· stub 数据源 · Release 池 exe 本机拉起
 
 ![v0.1.8 Home light](screenshots/v0.1.8.png)
-
-同帧副本：[`latest.png`](screenshots/latest.png)
 
 ## v0.1.7 — slim half-push（#25）
 

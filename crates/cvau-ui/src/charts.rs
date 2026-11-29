@@ -1,52 +1,72 @@
 //! Home 迷你流量曲线（Argus 取向：采样时钟 + 缓冲，忌每帧重绘 path）。
 //!
 //! - 输入：`UiSnapshot.rate_history`（Host tick 才 `push`）
-//! - 输出：块字符 sparkline + tiny-skia PNG 位图；仅当 `sample_seq` 变化时重建
-//! - 位图：连续折线 + 半透明面积（lerp / 圆角描边），**不是**分列柱状跳动
+//! - 输出：tiny-skia PNG 位图（cubic 平滑 ECG 曲线 + 面积）；仅当 `sample_seq` 变化时重建
+//! - 位图：样本点 → monotone-ish cubic → 像素 densify（lerp），**不是**分列柱 / 块字符跳动
 //! - 无 WS / 无 `/traffic` 时：仍读同一缓冲（stub 或 totals-delta 采样）
 
 use cvau_host::RateHistory;
 use tiny_skia::{Color, FillRule, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-/// 块字符阶梯（低→高）——仅作调试文字条，位图已改为连续曲线。
-const BARS: &[char] = &['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-
 /// 位图宽高（逻辑像素）。
 pub const CHART_W: u32 = 240;
 pub const CHART_H: u32 = 56;
 
-/// 按采样缓冲生成下行速率 sparkline（采样驱动，非帧驱动）。
-pub fn sparkline_down(history: &RateHistory) -> String {
-    sparkline_of(history, |(_, d)| d)
-}
-
-pub fn sparkline_up(history: &RateHistory) -> String {
-    sparkline_of(history, |(u, _)| u)
-}
-
-fn sparkline_of(history: &RateHistory, pick: impl Fn((u64, u64)) -> u64) -> String {
-    let max = history.max_rate().max(1);
-    let mut out = String::with_capacity(history.len());
-    for sample in history.iter() {
-        let v = pick(sample);
-        let idx = ((v as f64 / max as f64) * (BARS.len() - 1) as f64).round() as usize;
-        out.push(BARS[idx.min(BARS.len() - 1)]);
+/// 相邻点切线（有限差分，供 cubic 控制点）。
+fn tangents(ys: &[f32]) -> Vec<f32> {
+    let n = ys.len();
+    if n == 0 {
+        return Vec::new();
     }
-    if out.is_empty() {
-        "·".into()
-    } else {
-        out
+    let mut t = vec![0.0f32; n];
+    if n == 1 {
+        return t;
     }
+    t[0] = ys[1] - ys[0];
+    t[n - 1] = ys[n - 1] - ys[n - 2];
+    for i in 1..n - 1 {
+        t[i] = (ys[i + 1] - ys[i - 1]) * 0.5;
+    }
+    t
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+/// 在归一化样本上按参数 `u∈[0,1]` 取 cubic 插值高度。
+fn sample_smooth(ys: &[f32], u: f32) -> f32 {
+    let n = ys.len();
+    if n == 0 {
+        return 0.0;
+    }
+    if n == 1 {
+        return ys[0];
+    }
+    let last = (n - 1) as f32;
+    let f = (u.clamp(0.0, 1.0) * last).clamp(0.0, last);
+    let i = f.floor() as usize;
+    let j = (i + 1).min(n - 1);
+    let t = f - i as f32;
+    if i == j {
+        return ys[i];
+    }
+    let tg = tangents(ys);
+    // Hermite → cubic Bezier 等价采样
+    let y0 = ys[i];
+    let y1 = ys[j];
+    let m0 = tg[i];
+    let m1 = tg[j];
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + t;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+    h00 * y0 + h10 * m0 + h01 * y1 + h11 * m1
 }
 
-/// 缓存：仅 `sample_seq` 变化时重建字符串与位图（对齐 Argus「采样才重绘」）。
+/// 缓存：仅 `sample_seq` 变化时重建位图（对齐 Argus「采样才重绘」）。
 #[derive(Debug, Default)]
 pub struct SparklineCache {
     pub last_seq: u64,
+    /// 兼容旧字段：样本数文案（UI 不再画块字符条）。
     pub up: String,
     pub down: String,
     /// PNG 字节（供 `gpui::img(Image::from_bytes(...))`）。
@@ -74,12 +94,17 @@ impl Clone for SparklineCache {
 impl SparklineCache {
     /// 若 `sample_seq` 未变则返回 false；否则重建并返回 true。
     pub fn sync(&mut self, history: &RateHistory) -> bool {
-        if self.last_seq == history.sample_seq && self.png.is_some() && !self.up.is_empty() {
+        if self.last_seq == history.sample_seq && self.png.is_some() {
             return false;
         }
         self.last_seq = history.sample_seq;
-        self.up = sparkline_up(history);
-        self.down = sparkline_down(history);
+        let n = history.len();
+        self.up = if n == 0 {
+            "·".into()
+        } else {
+            format!("n={n}")
+        };
+        self.down = self.up.clone();
 
         let max = history.max_rate().max(1);
         self.full_redraw(history, max);
@@ -173,17 +198,14 @@ fn paint_band(
         }
     };
 
-    // 像素级连续采样：x∈[0,w] 上对相邻样本做线性插值（ECG 平滑感）
-    let last = (n.max(2) - 1) as f32;
+    // 像素级 densify：cubic Hermite 平滑后再映射到带宽（Argus ECG 感）
     let sample_y = |x: f32| -> f32 {
-        if n == 1 {
-            return y_at(values[0]);
-        }
-        let f = ((x / w).clamp(0.0, 1.0) * last).clamp(0.0, last);
-        let i = f.floor() as usize;
-        let j = (i + 1).min(n - 1);
-        let t = f - i as f32;
-        y_at(lerp(values[i], values[j], t))
+        let u = if w <= 1.0 {
+            0.0
+        } else {
+            (x / (w - 1.0)).clamp(0.0, 1.0)
+        };
+        y_at(sample_smooth(values, u).clamp(0.0, 1.0))
     };
 
     // 每列一个点 → 连续 polyline（比「每采样一柱」密得多）
@@ -272,9 +294,21 @@ mod tests {
     }
 
     #[test]
-    fn empty_history_is_dot() {
+    fn empty_history_sync_marks_dot() {
         let h = RateHistory::new();
-        assert_eq!(sparkline_down(&h), "·");
+        let mut c = SparklineCache::default();
+        assert!(c.sync(&h));
+        assert_eq!(c.up, "·");
+        assert!(c.png.is_some());
+    }
+
+    #[test]
+    fn sample_smooth_endpoints() {
+        let ys = [0.0f32, 1.0, 0.5];
+        assert!((sample_smooth(&ys, 0.0) - 0.0).abs() < 1e-5);
+        assert!((sample_smooth(&ys, 1.0) - 0.5).abs() < 1e-5);
+        let mid = sample_smooth(&ys, 0.5);
+        assert!(mid > 0.4 && mid < 1.1);
     }
 
     #[test]
@@ -305,9 +339,9 @@ mod tests {
     }
 
     #[test]
-    fn lerp_unit() {
-        assert!((lerp(0.0, 10.0, 0.5) - 5.0).abs() < f32::EPSILON);
-        assert!((lerp(2.0, 4.0, 0.0) - 2.0).abs() < f32::EPSILON);
-        assert!((lerp(2.0, 4.0, 1.0) - 4.0).abs() < f32::EPSILON);
+    fn hermite_mid_between_neighbors() {
+        let ys = [0.0f32, 1.0];
+        let mid = sample_smooth(&ys, 0.5);
+        assert!(mid > 0.4 && mid < 0.6);
     }
 }
