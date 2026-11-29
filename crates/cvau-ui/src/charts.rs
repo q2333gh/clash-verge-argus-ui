@@ -6,7 +6,7 @@
 //! - 位图仅在 eased 实质变化时重建
 
 use cvau_host::RateHistory;
-use tiny_skia::{Color, FillRule, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 /// 位图宽高（逻辑像素）。
 pub const CHART_W: u32 = 240;
@@ -16,8 +16,6 @@ pub const CHART_H: u32 = 56;
 pub const EASE_ALPHA: f32 = 0.28;
 /// 高斯预平滑核（奇长度）；压掉尖刺再进 cubic。
 const PRE_SMOOTH: &[f32] = &[0.02, 0.07, 0.18, 0.26, 0.30, 0.26, 0.18, 0.07, 0.02];
-/// 每段 cubic densify 步数（Argus `smooth_run` 用 12；再加密减轻折角感）。
-const SUBDIV: usize = 24;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -107,14 +105,6 @@ fn sample_monotone(ys: &[f32], u: f32) -> f32 {
     let h01 = -2.0 * t3 + 3.0 * t2;
     let h11 = t3 - t2;
     (h00 * y0 + h10 * m0 + h01 * y1 + h11 * m1).clamp(0.0, 1.0)
-}
-
-/// Catmull-Rom → cubic Bezier 控制点（用于 `PathBuilder::cubic_to`）。
-fn catmull_bezier(p0: f32, p1: f32, p2: f32, p3: f32) -> (f32, f32) {
-    // 控制点 y：标准 CR→Bezier；x 由调用方按 1/3 段长放置
-    let c1 = p1 + (p2 - p0) / 6.0;
-    let c2 = p2 - (p3 - p1) / 6.0;
-    (c1, c2)
 }
 
 /// 缓存：目标序列 + 缓动显示序列；`advance` 在 Host tick 之间追值。
@@ -301,7 +291,8 @@ impl SparklineCache {
     }
 }
 
-/// 带宽内：monotone densify polyline + Catmull `cubic_to` 描边。
+/// Argus taskbar_draw::sparkline: per-pixel distance-field AA (fill + stroke).
+/// Curve Y from monotone sample across columns — no polyline corners.
 fn paint_band(
     pm: &mut Pixmap,
     values: &[f32],
@@ -318,6 +309,9 @@ fn paint_band(
     let w = pm.width() as f32;
     let band = (bottom - top - pad * 2.0).max(1.0);
     let baseline = if grow_up { bottom - pad } else { top + pad };
+    let y0 = top.floor().max(0.0) as u32;
+    let y1 = bottom.ceil().min(pm.height() as f32) as u32;
+    let x1 = pm.width();
 
     let y_at = |v: f32| -> f32 {
         let amp = band * v.clamp(0.0, 1.0);
@@ -328,91 +322,68 @@ fn paint_band(
         }
     };
 
-    // densify：每段 SUBDIV，得到光滑折线点
-    let mut xs: Vec<f32> = Vec::new();
-    let mut ys: Vec<f32> = Vec::new();
-    if n == 1 {
-        xs.push(0.0);
-        ys.push(y_at(values[0]));
-        xs.push(w - 1.0);
-        ys.push(y_at(values[0]));
-    } else {
-        let segs = n - 1;
-        for s in 0..segs {
-            for step in 0..SUBDIV {
-                let local = step as f32 / SUBDIV as f32;
-                let u = (s as f32 + local) / segs as f32;
-                let x = u * (w - 1.0);
-                xs.push(x);
-                ys.push(y_at(sample_monotone(values, u)));
-            }
-        }
-        xs.push(w - 1.0);
-        ys.push(y_at(sample_monotone(values, 1.0)));
-    }
-
-    // 面积
-    let mut area = PathBuilder::new();
-    area.move_to(xs[0], baseline);
-    for i in 0..xs.len() {
-        area.line_to(xs[i], ys[i]);
-    }
-    area.line_to(*xs.last().unwrap(), baseline);
-    area.close();
-
-    let mut fill_paint = Paint::default();
-    fill_paint.set_color(with_alpha(color, 0.18));
-    fill_paint.anti_alias = true;
-    if let Some(path) = area.finish() {
-        pm.fill_path(
-            &path,
-            &fill_paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-
-    // 描边：沿 densify 点做 Catmull→cubic（与面积同源，忌稀疏样本折线）
-    let mut line = PathBuilder::new();
-    let m = xs.len();
-    if m >= 2 {
-        line.move_to(xs[0], ys[0]);
-        if m == 2 {
-            line.line_to(xs[1], ys[1]);
+    let curve_y = |x: f32| -> f32 {
+        let u = if w <= 1.0 {
+            0.0
         } else {
-            for i in 0..m - 1 {
-                let y0 = ys[i.saturating_sub(1)];
-                let y1 = ys[i];
-                let y2 = ys[i + 1];
-                let y3 = ys[(i + 2).min(m - 1)];
-                let (cy1, cy2) = catmull_bezier(y0, y1, y2, y3);
-                let x1 = xs[i];
-                let x2 = xs[i + 1];
-                let cx1 = lerp(x1, x2, 1.0 / 3.0);
-                let cx2 = lerp(x1, x2, 2.0 / 3.0);
-                let lo = y1.min(y2) - band * 0.02;
-                let hi = y1.max(y2) + band * 0.02;
-                line.cubic_to(cx1, cy1.clamp(lo, hi), cx2, cy2.clamp(lo, hi), x2, y2);
-            }
-        }
-    }
-
-    let mut stroke_paint = Paint::default();
-    stroke_paint.set_color(with_alpha(color, 0.92));
-    stroke_paint.anti_alias = true;
-    if let Some(path) = line.finish() {
-        let stroke = Stroke {
-            width: 1.75,
-            line_join: LineJoin::Round,
-            ..Stroke::default()
+            (x / (w - 1.0)).clamp(0.0, 1.0)
         };
-        pm.stroke_path(&path, &stroke_paint, &stroke, Transform::identity(), None);
+        y_at(sample_monotone(values, u))
+    };
+
+    let fill_a = 0.20f32;
+    let line_a = 0.95f32;
+    let rgba = [color.red(), color.green(), color.blue(), color.alpha()];
+    let pw = pm.width();
+    let pixels = pm.pixels_mut();
+
+    for x in 0..x1 {
+        let cx = x as f32 + 0.5;
+        let curve = curve_y(cx);
+        let slope = curve_y(cx + 0.5) - curve_y(cx - 0.5);
+        let slope_norm = (1.0 + slope * slope).sqrt();
+        for y in y0..y1 {
+            let cy = y as f32 + 0.5;
+            let under = if grow_up {
+                (cy - curve + 0.5).clamp(0.0, 1.0)
+            } else {
+                (curve - cy + 0.5).clamp(0.0, 1.0)
+            };
+            let on_fill_side = if grow_up {
+                cy >= curve - 0.5 && cy <= baseline + 0.5
+            } else {
+                cy <= curve + 0.5 && cy >= baseline - 0.5
+            };
+            let mut a = if on_fill_side { fill_a * under } else { 0.0 };
+            let distance = (cy - curve).abs() / slope_norm;
+            a = (a + line_a * (1.15 - distance).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            if a <= 0.001 {
+                continue;
+            }
+            let idx = (y * pw + x) as usize;
+            blend_premul(&mut pixels[idx], rgba, a);
+        }
     }
 }
 
-fn with_alpha(c: Color, a: f32) -> Color {
-    Color::from_rgba(c.red(), c.green(), c.blue(), a.clamp(0.0, 1.0)).unwrap_or(c)
+fn blend_premul(dst: &mut tiny_skia::PremultipliedColorU8, rgba: [f32; 4], a: f32) {
+    let src_a = (rgba[3] * a).clamp(0.0, 1.0);
+    let inv = 1.0 - src_a;
+    let dr = dst.red() as f32 / 255.0;
+    let dg = dst.green() as f32 / 255.0;
+    let db = dst.blue() as f32 / 255.0;
+    let da = dst.alpha() as f32 / 255.0;
+    let r = rgba[0] * src_a + dr * inv;
+    let g = rgba[1] * src_a + dg * inv;
+    let b = rgba[2] * src_a + db * inv;
+    let alpha = src_a + da * inv;
+    *dst = tiny_skia::PremultipliedColorU8::from_rgba(
+        (r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (b * 255.0).round().clamp(0.0, 255.0) as u8,
+        (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+    .unwrap_or(*dst);
 }
 
 fn paint_midline(pm: &mut Pixmap) {
