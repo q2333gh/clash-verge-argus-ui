@@ -15,6 +15,7 @@
 | **[ui-polish-debug-overlay.md](ui-polish-debug-overlay.md)** | UI 打磨：Debug overlay 默认关 · 空态/侧栏 · TUN 说明 · **已完成 vs 仍缺** |
 | **[p3i-tun-helper.md](p3i-tun-helper.md)** | P3i：TUN 提权 helper · 管理员/wintun 探测 · UAC 重启 · Settings 联动 |
 | **[p3h-tun-mode.md](p3h-tun-mode.md)** | P3h：TUN Settings/Home 开关 · PATCH tun.enable · stub 模拟 |
+| **[traffic-motion-spec.md](../docs/traffic-motion-spec.md)** | **SPEC ONLY**：流量曲线运动时序（采样 / EMA / scroll / stub 波 / live 对齐）；一快一慢根因与验收 |
 | **[p3g-curve-delay-refresh.md](p3g-curve-delay-refresh.md)** | P3g：tiny-skia 曲线 · 测速进度/并行 · Profiles 定时刷新 |
 | **[p3f-sysproxy-close-tray.md](p3f-sysproxy-close-tray.md)** | P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列 |
 | **[p3e-delay-profiles-sysproxy.md](p3e-delay-profiles-sysproxy.md)** | P3e：Proxies 测速 · 订阅真下载 · 系统代理 disabled · 列表密度 |
