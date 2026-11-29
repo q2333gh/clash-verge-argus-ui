@@ -72,7 +72,7 @@ impl Desktop {
         let theme = ThemeMode::parse(&cfg.theme).unwrap_or(ThemeMode::Light);
         let locale_pref = LocalePref::parse(&cfg.locale).unwrap_or_default();
         let mut sparkline = SparklineCache::default();
-        sparkline.sync(&snapshot.rate_history);
+        sparkline.sync_ex(&snapshot.rate_history, true);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
         Self {
             page: Page::Home,
@@ -321,7 +321,7 @@ impl Desktop {
     pub fn apply_host_tick(&mut self) -> TickOutcome {
         let outcome = self.host.tick();
         self.snapshot = self.host.snapshot();
-        // 采样时钟：仅 sample_seq 变化才重建 sparkline / 位图。
+        // 采样 → 更新 sparkline 目标；位图由 monotone cubic + 帧间 ease 重建。
         let _ = self.sparkline.sync(&self.snapshot.rate_history);
         self.poll_delay_progress();
         self.regions.apply_tick(&outcome);
@@ -1032,10 +1032,15 @@ impl Desktop {
                     )
                     .when(debug, |el| {
                         el.child(div().text_xs().text_color(p.ink_3).child(format!(
-                            "seq={} · n={} · rate={} · ECG-lerp · 采样重绘",
+                            "seq={} · n={} · rate={} · monotone+ease{}",
                             self.sparkline.last_seq,
                             self.snapshot.rate_history.len(),
-                            self.snapshot.rate_source.as_str()
+                            self.snapshot.rate_source.as_str(),
+                            if self.sparkline.animating {
+                                "·anim"
+                            } else {
+                                ""
+                            }
                         )))
                     }),
             )
@@ -1930,20 +1935,35 @@ pub fn run_gpui_app(host: Host) {
 }
 
 fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
-    cx.spawn(async move |cx| loop {
-        Timer::after(UI_TICK).await;
-        let ok = window
-            .update(cx, |desktop, win, cx| {
-                desktop.poll_tray_events(win, cx);
-                if desktop.tray.exit_requested {
-                    return;
-                }
-                desktop.apply_host_tick();
-                cx.notify();
-            })
-            .is_ok();
-        if !ok {
-            break;
+    // 曲线帧：Host 仍按 UI_TICK 采样；中间帧 sparkline.advance 做 EMA，避免尖 V 跳变。
+    const FRAME: Duration = Duration::from_millis(50);
+    cx.spawn(async move |cx| {
+        let mut since_host = Duration::ZERO;
+        loop {
+            Timer::after(FRAME).await;
+            since_host = since_host.saturating_add(FRAME);
+            let ok = window
+                .update(cx, |desktop, win, cx| {
+                    desktop.poll_tray_events(win, cx);
+                    if desktop.tray.exit_requested {
+                        return;
+                    }
+                    let mut dirty = false;
+                    if since_host >= UI_TICK {
+                        since_host -= UI_TICK;
+                        desktop.apply_host_tick();
+                        dirty = true;
+                    } else if desktop.sparkline.advance() {
+                        dirty = true;
+                    }
+                    if dirty {
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !ok {
+                break;
+            }
         }
     })
     .detach();
