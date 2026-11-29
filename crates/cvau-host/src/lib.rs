@@ -1512,8 +1512,9 @@ fn maybe_auto_refresh_profiles(g: &mut HostInner) {
 
 fn tick_stub(g: &mut HostInner) -> TickOutcome {
     let elapsed = g.started.elapsed().as_secs_f64();
-    let wave = (elapsed * 1.7).sin().abs();
-    let wave2 = (elapsed * 1.1 + 0.8).cos().abs();
+    // 光滑 ECG 波形（忌 |sin| 尖谷）；映射到 [0,1]
+    let wave = (elapsed * 1.7).sin().mul_add(0.5, 0.5);
+    let wave2 = (elapsed * 1.1 + 0.8).cos().mul_add(0.5, 0.5);
 
     let up_rate = (12_000.0 + wave * 180_000.0) as u64;
     let down_rate = (40_000.0 + wave2 * 520_000.0) as u64;
