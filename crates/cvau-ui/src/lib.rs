@@ -1042,17 +1042,20 @@ impl Desktop {
             .when_some(chart_img, |el, img_el| el.child(img_el))
             .child(
                 div()
+                    .flex()
+                    .gap_4()
                     .font_family(font_mono())
                     .text_sm()
-                    .text_color(p.upload)
-                    .child(format!("↑ {}", self.sparkline.up)),
-            )
-            .child(
-                div()
-                    .font_family(font_mono())
-                    .text_sm()
-                    .text_color(p.download)
-                    .child(format!("↓ {}", self.sparkline.down)),
+                    .child(
+                        div()
+                            .text_color(p.upload)
+                            .child(format!("↑ {}", Self::format_rate(self.snapshot.up_rate))),
+                    )
+                    .child(
+                        div()
+                            .text_color(p.download)
+                            .child(format!("↓ {}", Self::format_rate(self.snapshot.down_rate))),
+                    ),
             )
     }
 
