@@ -36,14 +36,15 @@ cd X:\code\clash-verge-argus-ui
 
 ### Release 池（合 main 后）
 
-功能合入 `main` 后另开并行 worker 打 Windows 包（**不阻塞** Profiles 等开发）：
+功能合入 `main` 后另开并行 worker 打 Windows 包（**不阻塞** Profiles 等开发）。流程：**CI 绿 → `gh` 合 main → publish-release → 本机下载启动 → 截图历史**。
 
 ```powershell
-.\scripts\publish-release.ps1          # 默认 draft；日志 → agentdocs/release-logs/
+.\scripts\publish-release.ps1          # draft + 上传 + 下载到 dist\released\ + 启动
+.\scripts\launch-released.ps1 -Tag v0.1.7   # 对已有 Release：只下载并启动（Y9）
 # just publish-release
 ```
 
-召唤话术 / worktree 约定：[`agentdocs/windows-release.md`](agentdocs/windows-release.md) · [`agentdocs/dev-loop.md`](agentdocs/dev-loop.md) §3.0。
+**偏好**：发版后必须在本机 Y9 下载并启动 exe，**禁止只报下载链接**。召唤 / worktree：[`agentdocs/windows-release.md`](agentdocs/windows-release.md) · [`agentdocs/dev-loop.md`](agentdocs/dev-loop.md) §3.0。
 
 ### 安装 / 运行 / 联 Mihomo
 
@@ -63,7 +64,8 @@ cd X:\code\clash-verge-argus-ui
 | Cargo | `[workspace.package] version`（当前 **0.1.0**） |
 | Tag | **`vX.Y.Z`**，与 workspace version 对齐（例 `v0.1.0`） |
 | 产物 | 本地 `dist\cvau.exe`；Release `cvau-vX.Y.Z-windows-x86_64.exe` |
-| 主路径 | 本机 **`publish-release.ps1`**（Release 池）；GHA `release-draft` 为 tag 备份 |
+| 主路径 | 本机 **`publish-release.ps1`**（上传 + `dist\released\` 下载启动）；GHA `release-draft` 为 tag 备份 |
+| 本机副本 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe`（从 GH 下载后启动） |
 
 ### Demo（M1–P3d）
 
@@ -103,8 +105,8 @@ agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
 | **[截图历史](docs/screenshot-history.md)** | 各版本 / 里程碑 UI 截图浏览 |
-| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main→**Release 池** |
-| **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release` / **`publish-release`**、Release 池召唤、安装运行联 Mihomo |
+| **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、合 main→**Release 池（本机下载启动）**→截图历史 |
+| **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release` / **`publish-release`** / **`launch-released`**、本机启动验收 |
 | **[Verge 级 Profiles](agentdocs/verge-profiles.md)** | 远程订阅 / 导入 / 启用 PUT payload / 删除 · userinfo |
 | **[UI 打磨 / Debug overlay](agentdocs/ui-polish-debug-overlay.md)** | 默认隐藏调试条 · 已完成 vs 仍缺 |
 | **[P3d profiles/tray](agentdocs/p3d-profiles-real-tray.md)** | 真托盘、Profiles 本地目录 |

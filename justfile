@@ -38,6 +38,10 @@ test:
 release:
     powershell -NoProfile -File scripts/build-release.ps1
 
-# Release 池：build + gh draft/upload（见 agentdocs/windows-release.md）
+# Release 池：build + gh draft/upload + 本机下载启动（见 agentdocs/windows-release.md）
 publish-release:
     powershell -NoProfile -File scripts/publish-release.ps1
+
+# 对已有 Release：下载到 dist/released 并启动
+launch-released:
+    powershell -NoProfile -File scripts/launch-released.ps1

@@ -1,11 +1,23 @@
 name: release-draft
 
-# tag `v*`：Windows release 构建 + 上传 exe 到 GitHub Release 草稿。
+# 备份路径：tag `v*` 或手动 workflow_dispatch → Windows release 构建 + GitHub Release 草稿。
+# 主路径仍是本机 Release 池：.\scripts\publish-release.ps1（见 agentdocs/windows-release.md）。
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.8); must already exist or will be created from this SHA"
+        required: true
+        type: string
+      publish:
+        description: "Publish (non-draft) instead of draft"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -21,6 +33,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Resolve tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $tag = $env:GITHUB_REF_NAME
+          }
+          if ($tag -notmatch '^v') { $tag = "v$tag" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "tag=$tag"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -28,6 +53,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-build
 
       - name: Build release (dist/cvau.exe)
         shell: pwsh
@@ -36,33 +63,35 @@ jobs:
       - name: Stage named artifact
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = "${{ steps.tag.outputs.tag }}"
           $src = "dist\cvau.exe"
           $named = "dist\cvau-$tag-windows-x86_64.exe"
           Copy-Item -Force $src $named
           Get-Item $named | Format-List FullName, Length
+          "named=$named" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cvau-${{ github.ref_name }}-windows-x86_64
-          path: dist/cvau-${{ github.ref_name }}-windows-x86_64.exe
+          name: cvau-${{ steps.tag.outputs.tag }}-windows-x86_64
+          path: dist/cvau-${{ steps.tag.outputs.tag }}-windows-x86_64.exe
           if-no-files-found: error
 
-      - name: Create draft release
+      - name: Create / update release
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          tag_name: ${{ steps.tag.outputs.tag }}
+          draft: ${{ github.event_name != 'workflow_dispatch' || inputs.publish != true }}
           generate_release_notes: true
-          name: ${{ github.ref_name }}
-          files: dist/cvau-${{ github.ref_name }}-windows-x86_64.exe
+          name: ${{ steps.tag.outputs.tag }}
+          files: dist/cvau-${{ steps.tag.outputs.tag }}-windows-x86_64.exe
           body: |
-            ## clash-verge-argus-ui ${{ github.ref_name }}
+            ## clash-verge-argus-ui ${{ steps.tag.outputs.tag }}
 
             Windows-only Argus/GPUI Clash Verge remake.
 
             ### 产物
-            - `cvau-${{ github.ref_name }}-windows-x86_64.exe` — 主程序（`cvau-shell` release）
+            - `cvau-${{ steps.tag.outputs.tag }}-windows-x86_64.exe` — 主程序（`cvau-shell` release）
 
             ### 运行
             1. 先启动 Mihomo（external-controller，常见 `http://127.0.0.1:9090`）。
@@ -70,5 +99,6 @@ jobs:
             3. 无 Mihomo 时默认 `auto` → `fallback-stub`。
 
             版本约定：tag `vX.Y.Z` 应对齐 workspace `version`（见 README）。
+            主路径亦可本机：`.\scripts\publish-release.ps1`（见 agentdocs/windows-release.md）。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,14 +1,17 @@
 ﻿# Windows Release 池：build-release → 命名 exe → gh draft Release + 上传
+# → 再从 GitHub 下载到本机 Y9 dist\released\ 并启动（勿只报下载链接）
 # 用法：
 #   .\scripts\publish-release.ps1                 # 读 Cargo workspace version → vX.Y.Z draft
 #   .\scripts\publish-release.ps1 -Tag v0.1.1     # 指定 tag
 #   .\scripts\publish-release.ps1 -Publish        # 正式（非 draft）
 #   .\scripts\publish-release.ps1 -SkipBuild      # 复用已有 dist\cvau.exe
+#   .\scripts\publish-release.ps1 -SkipLaunch     # 上传后不下载/不启动
 # 失败可重试；日志写入 agentdocs\release-logs\
 param(
     [string]$Tag = "",
     [switch]$Publish,
     [switch]$SkipBuild,
+    [switch]$SkipLaunch,
     [int]$MaxRetries = 3
 )
 $ErrorActionPreference = "Stop"
@@ -129,7 +132,27 @@ Windows-only Argus/GPUI Clash Verge remake（本机 Release 池发布）。
 $url = "https://github.com/q2333gh/clash-verge-argus-ui/releases/tag/$Tag"
 Write-ReleaseLog "OK — $url" $LogFile
 Write-ReleaseLog "asset=$assetName log=$LogFile" $LogFile
+
+# 必做（除非 -SkipLaunch）：从 GH 下载到本机 Y9 并启动，禁止只报链接
+$releasedDir = Join-Path $distDir "released"
+$localReleased = Join-Path $releasedDir $assetName
+if (-not $SkipLaunch) {
+    Invoke-WithRetry -Label "gh download + launch $Tag" -LogFile $LogFile -Retries $MaxRetries -Action {
+        New-Item -ItemType Directory -Force -Path $releasedDir | Out-Null
+        Write-ReleaseLog "download $assetName → $releasedDir" $LogFile
+        gh release download $Tag -p $assetName -D $releasedDir --clobber
+        if ($LASTEXITCODE -ne 0) { throw "gh release download failed exit=$LASTEXITCODE" }
+        if (-not (Test-Path $localReleased)) { throw "missing downloaded $localReleased" }
+        $dlLen = (Get-Item $localReleased).Length
+        Write-ReleaseLog "downloaded $localReleased ($dlLen bytes) — launching" $LogFile
+        Start-Process -FilePath $localReleased
+    }
+} else {
+    Write-ReleaseLog "SkipLaunch — not downloading/starting" $LogFile
+}
+
 Write-Host ""
 Write-Host "Release: $url" -ForegroundColor Green
 Write-Host "Asset:   $assetName"
+Write-Host "Local:   $localReleased"
 Write-Host "Log:     $LogFile"
