@@ -21,6 +21,18 @@ fn section_title(title: &str, p: Palette) -> impl IntoElement {
         .child(title.to_string())
 }
 
+fn settings_section(p: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.layer)
+}
+
 fn row_label(label: &str, value: String, p: Palette) -> impl IntoElement {
     div()
         .flex()
@@ -44,32 +56,8 @@ fn action_btn(
     cx: &mut Context<Desktop>,
     on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
 ) -> impl IntoElement {
-    let id = id.into();
-    let label = label.into();
-    // Fluent `.btn`：h32 · pad-x 12 · r4 · 盒内居中
-    div()
-        .id(id)
-        .h(px(control::HEIGHT))
-        .px(px(control::PAD_X))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .bg(p.control)
-        .border_1()
-        .border_color(p.stroke)
-        .text_xs()
-        .text_color(p.ink)
-        .hover(|el| el.bg(p.accent).text_color(p.on_accent))
-        .child(label)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                on_click(this, cx);
-                cx.notify();
-            }),
-        )
+    // Fluent `.btn`：h32 · pad-x 12 · r4
+    crate::fluent_btn(id, label, p, control::HEIGHT, control::PAD_X, cx, on_click)
 }
 
 impl Desktop {
@@ -107,15 +95,7 @@ impl Desktop {
             )
             // —— 通用 ——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title(t(loc, "settings.general"), p))
                     .child(row_label(
                         "配置目录",
@@ -203,15 +183,7 @@ impl Desktop {
             )
             // —— 外观 ——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title(t(loc, "settings.appearance"), p))
                     .child(row_label(
                         t(loc, "settings.theme"),
@@ -325,15 +297,7 @@ impl Desktop {
             )
             // —— Mihomo ——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title("Mihomo 连接", p))
                     .child(row_label(
                         "数据源",
@@ -382,15 +346,7 @@ impl Desktop {
             )
             // —— Profiles 定时刷新 ——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title("Profiles 订阅", p))
                     .child(row_label(
                         "定时刷新",
@@ -454,15 +410,7 @@ impl Desktop {
             )
             // —— 系统代理（WinINET）——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title("系统代理", p))
                     .child(row_label(
                         "状态",
@@ -549,15 +497,7 @@ impl Desktop {
                 } else {
                     "需 wintun · 可点「打开 wintun 说明」".into()
                 };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title("TUN 模式", p))
                     .child(row_label("状态", status_label, p))
                     .child(row_label(
@@ -636,15 +576,7 @@ impl Desktop {
             })
             // —— 关于 ——
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.layer)
+                settings_section(p)
                     .child(section_title("关于", p))
                     .child(row_label("产品", "Clash Verge × Argus UI".into(), p))
                     .child(row_label("平台", "Windows-only (D2) · GPUI".into(), p))
@@ -842,39 +774,10 @@ fn theme_mode_btn(
     p: Palette,
     cx: &mut Context<Desktop>,
 ) -> impl IntoElement {
-    let active = mode == current;
-    let id = id.into();
-    let label = label.into();
-    div()
-        .id(id)
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_xs()
-        .border_1()
-        .when(active, |el| {
-            el.bg(p.accent)
-                .border_color(p.accent)
-                .text_color(p.on_accent)
-        })
-        .when(!active, |el| {
-            el.bg(p.control)
-                .border_color(p.stroke)
-                .text_color(p.ink)
-                .hover(|el| el.bg(p.hover))
-        })
-        .child(label)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.set_theme_mode(mode, true);
-                cx.notify();
-            }),
-        )
+    choice_chip(id, label, mode == current, p, cx, move |this, cx| {
+        this.set_theme_mode(mode, true);
+        cx.notify();
+    })
 }
 
 fn locale_pref_btn(
@@ -885,7 +788,20 @@ fn locale_pref_btn(
     p: Palette,
     cx: &mut Context<Desktop>,
 ) -> impl IntoElement {
-    let active = pref == current;
+    choice_chip(id, label, pref == current, p, cx, move |this, cx| {
+        this.set_locale_pref(pref, true);
+        cx.notify();
+    })
+}
+
+fn choice_chip(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
+) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
     div()
@@ -913,10 +829,7 @@ fn locale_pref_btn(
         .child(label)
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.set_locale_pref(pref, true);
-                cx.notify();
-            }),
+            cx.listener(move |this, _, _, cx| on_click(this, cx)),
         )
 }
 

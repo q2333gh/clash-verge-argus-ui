@@ -1,14 +1,7 @@
-//! Mihomo `/logs` 实时日志（HTTP 流 ≡ WS schema）。
-//!
-//! 契约（MetaCubeX Mihomo / Clash Meta external-controller）：
-//! - `GET /logs?level=<debug|info|warning|error|silent>`：NDJSON 流
-//! - 每行：`{"type":"info","payload":"..."}`（`type` = 级别）
-//! - Secret：`Authorization: Bearer`（与 `/traffic` 相同）
-//!
-//! 无核心 / stub：由 Host 填 stub 行，不启本订阅。
+//! Mihomo `/logs` 实时日志（HTTP NDJSON 流 ≡ WS schema）。
+//! stub / 无核心时由 Host 填 stub 行，不启本订阅。
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -16,6 +9,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::util::{consume_ndjson_lines, open_bearer_stream, run_reconnect_loop};
 use crate::LogRow;
 
 /// `/logs` 单条推送。
@@ -111,52 +105,24 @@ fn logs_loop(
     stop: Arc<AtomicBool>,
 ) {
     let url = format!("{base}/logs?level={level}");
-    while !stop.load(Ordering::SeqCst) {
-        match open_logs_stream(&url, secret.as_deref()) {
-            Ok(reader) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = None;
-                }
-                consume_stream(reader, &state, &stop);
+    run_reconnect_loop(
+        &stop,
+        || open_bearer_stream(&url, secret.as_deref(), Duration::from_secs(30)),
+        || {
+            if let Ok(mut g) = state.lock() {
+                g.last_err = None;
             }
-            Err(e) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = Some(e);
-                }
-                sleep_interruptible(Duration::from_secs(2), &stop);
+        },
+        |e| {
+            if let Ok(mut g) = state.lock() {
+                g.last_err = Some(e);
             }
-        }
-    }
-}
-
-fn open_logs_stream(url: &str, secret: Option<&str>) -> Result<Box<dyn Read + Send>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_millis(800))
-        .timeout_read(Duration::from_secs(30))
-        .build();
-    let mut req = agent.get(url);
-    if let Some(s) = secret {
-        if !s.is_empty() {
-            req = req.set("Authorization", &format!("Bearer {s}"));
-        }
-    }
-    let resp = req.call().map_err(|e| format!("GET {url}: {e}"))?;
-    Ok(Box::new(resp.into_reader()))
-}
-
-fn consume_stream(reader: Box<dyn Read + Send>, state: &Mutex<FeedState>, stop: &AtomicBool) {
-    let mut buf = BufReader::new(reader);
-    let mut line = String::new();
-    while !stop.load(Ordering::SeqCst) {
-        line.clear();
-        match buf.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<LogPayload>(trimmed) {
+        },
+        |reader| {
+            consume_ndjson_lines(
+                reader,
+                &stop,
+                |trimmed| match serde_json::from_str::<LogPayload>(trimmed) {
                     Ok(p) => {
                         if let Ok(mut g) = state.lock() {
                             g.seq = g.seq.wrapping_add(1);
@@ -177,19 +143,18 @@ fn consume_stream(reader: Box<dyn Read + Send>, state: &Mutex<FeedState>, stop: 
                             g.last_err = Some(format!("logs json: {e}"));
                         }
                     }
-                }
-            }
-            Err(e) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = Some(format!("logs read: {e}"));
-                }
-                break;
-            }
-        }
-    }
+                },
+                |e| {
+                    if let Ok(mut g) = state.lock() {
+                        g.last_err = Some(format!("logs {e}"));
+                    }
+                },
+            );
+        },
+    );
 }
 
-fn normalize_level(raw: &str) -> String {
+pub(crate) fn normalize_level(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "debug" | "dbg" => "debug".into(),
         "info" | "information" => "info".into(),
@@ -197,16 +162,6 @@ fn normalize_level(raw: &str) -> String {
         "error" | "err" => "error".into(),
         "" => "info".into(),
         other => other.to_string(),
-    }
-}
-
-fn sleep_interruptible(dur: Duration, stop: &AtomicBool) {
-    let step = Duration::from_millis(100);
-    let mut left = dur;
-    while !stop.load(Ordering::SeqCst) && !left.is_zero() {
-        let slice = left.min(step);
-        thread::sleep(slice);
-        left = left.saturating_sub(slice);
     }
 }
 
@@ -221,5 +176,47 @@ mod tests {
         assert_eq!(p.typ, "warning");
         assert_eq!(p.payload, "hello");
         assert_eq!(normalize_level("WARN"), "warning");
+    }
+
+    #[test]
+    fn normalize_level_table() {
+        let cases = [
+            ("debug", "debug"),
+            ("DBG", "debug"),
+            ("info", "info"),
+            ("INFORMATION", "info"),
+            ("", "info"),
+            ("warn", "warning"),
+            ("WARNING", "warning"),
+            ("err", "error"),
+            ("ERROR", "error"),
+            ("custom", "custom"),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(normalize_level(raw), want, "raw={raw}");
+        }
+    }
+
+    /// 不变量：drain 后缓冲不超过 CAP（用手动注入验证上限逻辑）。
+    #[test]
+    fn drain_respects_cap() {
+        let feed = LogsFeed {
+            state: Arc::new(Mutex::new(FeedState::default())),
+            stop: Arc::new(AtomicBool::new(false)),
+            join: Mutex::new(None),
+        };
+        {
+            let mut g = feed.state.lock().unwrap();
+            for i in 0..(CAP + 50) {
+                g.lines.push_back(LogRow {
+                    id: format!("L{i}"),
+                    level: "info".into(),
+                    message: "x".into(),
+                });
+            }
+        }
+        let mut out = Vec::new();
+        assert!(feed.drain_into(&mut out));
+        assert_eq!(out.len(), CAP);
     }
 }

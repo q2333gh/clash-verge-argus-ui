@@ -340,6 +340,22 @@ mod tests {
         assert_eq!(DataSourceKind::parse("nope"), None);
     }
 
+    /// 属性：as_str ∘ parse 对规范名幂等；别名收敛到同一 kind。
+    #[test]
+    fn data_source_kind_roundtrip_table() {
+        for kind in [
+            DataSourceKind::Auto,
+            DataSourceKind::Mihomo,
+            DataSourceKind::Stub,
+        ] {
+            assert_eq!(DataSourceKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(DataSourceKind::parse("api"), Some(DataSourceKind::Mihomo));
+        assert!(ActiveSource::Stub.is_stub());
+        assert!(ActiveSource::FallbackStub.is_stub());
+        assert!(!ActiveSource::Mihomo.is_stub());
+    }
+
     #[test]
     fn apply_cli_overrides() {
         let mut c = HostConfig::stub_only();

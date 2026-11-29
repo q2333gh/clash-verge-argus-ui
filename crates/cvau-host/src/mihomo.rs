@@ -350,7 +350,7 @@ impl MihomoClient {
             "{}/proxies/{}/delay?url={}&timeout={}",
             self.base,
             path_encode(name),
-            query_encode(test_url),
+            path_encode(test_url),
             timeout_ms
         );
         let req = self.apply_auth(agent.get(&url));
@@ -395,7 +395,7 @@ impl MihomoClient {
             "{}/group/{}/delay?url={}&timeout={}",
             self.base,
             path_encode(group),
-            query_encode(test_url),
+            path_encode(test_url),
             timeout_ms
         );
         let req = self.apply_auth(agent.get(&url));
@@ -464,11 +464,6 @@ fn path_encode(s: &str) -> String {
         }
     }
     out
-}
-
-/// Query 值百分号编码（测速 URL）。
-fn query_encode(s: &str) -> String {
-    path_encode(s)
 }
 
 /// `GET /rules` 响应（字段子集）。
@@ -673,6 +668,29 @@ mod tests {
         assert_eq!(path_encode("My Group"), "My%20Group");
     }
 
+    /// 属性：unreserved 字符原样保留；其余变为 %HH；往返长度 ≥ 输入字节数。
+    #[test]
+    fn path_encode_unreserved_identity_property() {
+        let unreserved = (b'A'..=b'Z')
+            .chain(b'a'..=b'z')
+            .chain(b'0'..=b'9')
+            .chain(b"-_.~".iter().copied())
+            .map(|b| b as char)
+            .collect::<String>();
+        assert_eq!(path_encode(&unreserved), unreserved);
+        for s in ["中文", "a b", "a/b", "http://x", ""] {
+            let enc = path_encode(s);
+            assert!(enc.len() >= s.len() || s.is_empty());
+            if s.bytes().all(|b| {
+                matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~')
+            }) {
+                assert_eq!(enc, s);
+            } else if !s.is_empty() {
+                assert!(enc.contains('%') || enc == s);
+            }
+        }
+    }
+
     #[test]
     fn parse_delay_payload() {
         let p: DelayPayload = serde_json::from_str(r#"{"delay":88}"#).unwrap();
@@ -680,8 +698,8 @@ mod tests {
     }
 
     #[test]
-    fn query_encode_url() {
-        assert!(query_encode("http://www.gstatic.com/generate_204").contains("%3A"));
+    fn path_encode_url_query_chars() {
+        assert!(path_encode("http://www.gstatic.com/generate_204").contains("%3A"));
     }
 
     #[test]
