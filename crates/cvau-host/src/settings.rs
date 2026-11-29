@@ -331,4 +331,25 @@ mod tests {
         assert_eq!(s.active_profile.as_deref(), Some("a.yaml"));
         let _ = fs::remove_file(&path);
     }
+
+    #[test]
+    fn normalize_locale_url_secret_and_source() {
+        let mut s = AppSettings {
+            locale: "zh_CN".into(),
+            mihomo_url: "   ".into(),
+            mihomo_secret: Some(String::new()),
+            data_source: "bogus".into(),
+            active_profile: Some("  ".into()),
+            ..Default::default()
+        };
+        s.normalize();
+        assert_eq!(s.locale, "zh-CN");
+        assert_eq!(s.mihomo_url, "http://127.0.0.1:9090");
+        assert!(s.mihomo_secret.is_none());
+        assert_eq!(s.data_source, "auto");
+        assert!(s.active_profile.is_none());
+        s.locale = "en_US".into();
+        s.normalize();
+        assert_eq!(s.locale, "en");
+    }
 }

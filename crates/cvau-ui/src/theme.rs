@@ -57,9 +57,7 @@ pub struct Palette {
     pub layer: Rgba,
     pub layer_strong: Rgba,
     pub hover: Rgba,
-    pub press: Rgba,
     pub stroke: Rgba,
-    pub stroke_strong: Rgba,
     pub control: Rgba,
     /// 选中行：accent @ 15%（Argus `table_active`）。
     pub selected: Rgba,
@@ -83,9 +81,7 @@ impl Palette {
             layer: rgba(255, 255, 255, 0.5),
             layer_strong: rgba(255, 255, 255, 0.78),
             hover: rgba(0, 0, 0, 0.04),
-            press: rgba(0, 0, 0, 0.07),
             stroke: rgba(0, 0, 0, 0.075),
-            stroke_strong: rgba(0, 0, 0, 0.14),
             control: rgba(255, 255, 255, 0.72),
             selected: rgba(0x00, 0x67, 0xc0, 0.15),
             upload: rgb(0x1f9d55),   // net
@@ -107,9 +103,7 @@ impl Palette {
             layer: rgba(255, 255, 255, 0.035),
             layer_strong: rgba(255, 255, 255, 0.06),
             hover: rgba(255, 255, 255, 0.045),
-            press: rgba(255, 255, 255, 0.03),
             stroke: rgba(255, 255, 255, 0.07),
-            stroke_strong: rgba(255, 255, 255, 0.12),
             control: rgba(255, 255, 255, 0.06),
             selected: rgba(0x4c, 0xc2, 0xff, 0.15),
             upload: rgb(0x4fd18b),   // net

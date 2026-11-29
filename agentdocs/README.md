@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |------|------|
 | **[dev-loop.md](dev-loop.md)** | 本地开发、CI、迭代循环（计划→实现→检查→合 main→**Release 池**）、crate 约定、决策表 |
+| **[slim-ceiling.md](slim-ceiling.md)** | 删半诚实上限：无功能阉割约 3–6% prod；50% 需砍页 |
 | **[windows-release.md](windows-release.md)** | Windows 打包 / **Release 池**：`publish-release.ps1` · 召唤话术 · tag `v*` · 安装运行 |
 | **[release-logs/](release-logs/)** | 本机 `publish-release` 日志目录（`*.log` 不入库） |
 | **[verge-profiles.md](verge-profiles.md)** | Verge 级 Profiles：远程订阅 / 导入 / 启用热加载 / 删除 · userinfo · **已完成 vs 仍缺** |

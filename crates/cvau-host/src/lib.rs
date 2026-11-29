@@ -19,28 +19,22 @@ mod tun_helper;
 mod util;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
-pub use logs::{LogPayload, LogsFeed};
+pub(crate) use logs::LogsFeed;
 pub use mihomo::MihomoClient;
 pub use profiles::{
     activate_profile, add_subscription_from_clipboard, add_subscription_from_url, delete_profile,
     ensure_profiles_dir, import_local_file, import_local_via_dialog, list_profiles,
-    open_profile_in_editor, open_profiles_directory, parse_subscription_userinfo, profiles_dir,
-    resolve_subscription_url, update_subscription, ProfileAddResult, ProfileKind, ProfileRow,
-    ProfileUpdateResult, SubscriptionUserInfo,
+    open_profile_in_editor, open_profiles_directory, profiles_dir, update_subscription,
+    ProfileAddResult, ProfileKind, ProfileRow, ProfileUpdateResult, SubscriptionUserInfo,
 };
 pub use settings::{
-    active_profile_name, config_dir, ensure_config_dir, load_settings, open_config_directory,
-    open_in_external_editor, open_settings_in_editor, save_settings, set_active_profile_name,
+    config_dir, load_settings, open_config_directory, open_settings_in_editor, save_settings,
     settings_path, AppSettings,
 };
 pub use sys_theme::system_prefers_dark;
 #[cfg(windows)]
-pub use sysproxy::{
-    disable_system_proxy, enable_system_proxy, get_system_proxy, DEFAULT_BYPASS as SYSPROXY_BYPASS,
-};
-pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
-#[cfg(windows)]
-pub use tun_helper::TunPrereq;
+pub use sysproxy::{disable_system_proxy, enable_system_proxy, DEFAULT_BYPASS as SYSPROXY_BYPASS};
+pub(crate) use traffic::TrafficFeed;
 pub use util::format_bytes;
 
 /// stub / 无 Mihomo 配置时的默认 HTTP 入站口（Clash 常见 7890）。
@@ -356,40 +350,33 @@ fn ensure_stub_lists(snap: &mut UiSnapshot) {
 }
 
 fn stub_proxies(n: usize) -> Vec<ProxyRow> {
+    const GROUPS: [&str; 3] = ["Proxy", "Auto", "GLOBAL"];
     (0..n)
         .map(|i| ProxyRow {
             name: format!("node-{:02}", i + 1),
-            group: if i % 5 == 0 {
-                "GLOBAL".into()
+            group: GROUPS[if i % 5 == 0 {
+                2
             } else if i % 3 == 0 {
-                "Auto".into()
+                1
             } else {
-                "Proxy".into()
-            },
-            delay_ms: if i % 7 == 0 {
-                None
-            } else {
-                Some(20 + (i as u32 * 13) % 400)
-            },
+                0
+            }]
+            .into(),
+            delay_ms: (i % 7 != 0).then_some(20 + (i as u32 * 13) % 400),
             selected: i == 1,
         })
         .collect()
 }
 
 fn stub_connections(n: usize) -> Vec<ConnectionRow> {
+    const PROCS: [&str; 4] = ["chrome.exe", "Code.exe", "—", "—"];
     (0..n)
         .map(|i| ConnectionRow {
             id: format!("stub-{i:04}"),
             host: format!("host-{}.example:443", i % 17),
             source: format!("127.0.0.1:{}", 40_000 + (i % 200)),
             network: if i % 2 == 0 { "tcp" } else { "udp" }.into(),
-            process: if i % 4 == 0 {
-                "chrome.exe".into()
-            } else if i % 4 == 1 {
-                "Code.exe".into()
-            } else {
-                "—".into()
-            },
+            process: PROCS[i % 4].into(),
             chain: if i % 3 == 0 {
                 "DIRECT".into()
             } else {
@@ -407,15 +394,10 @@ fn stub_connections(n: usize) -> Vec<ConnectionRow> {
 }
 
 fn stub_logs(n: usize) -> Vec<LogRow> {
+    const LEVELS: [&str; 5] = ["debug", "info", "warning", "error", "info"];
     (0..n)
         .map(|i| {
-            let level = match i % 5 {
-                0 => "debug",
-                1 => "info",
-                2 => "warning",
-                3 => "error",
-                _ => "info",
-            };
+            let level = LEVELS[i % 5];
             LogRow {
                 id: format!("stub-log-{i:04}"),
                 level: level.into(),
@@ -426,30 +408,18 @@ fn stub_logs(n: usize) -> Vec<LogRow> {
 }
 
 fn stub_rules(n: usize) -> Vec<RuleRow> {
+    const TYPES: [&str; 4] = ["DOMAIN", "IP-CIDR", "GEOSITE", "MATCH"];
+    const PROXIES: [&str; 3] = ["DIRECT", "Proxy", "REJECT"];
     (0..n)
         .map(|i| RuleRow {
             id: format!("stub-rule-{i:04}"),
-            typ: if i % 4 == 0 {
-                "DOMAIN".into()
-            } else if i % 4 == 1 {
-                "IP-CIDR".into()
-            } else if i % 4 == 2 {
-                "GEOSITE".into()
-            } else {
-                "MATCH".into()
-            },
+            typ: TYPES[i % 4].into(),
             payload: if i % 4 == 3 {
                 "—".into()
             } else {
                 format!("example-{i}.com")
             },
-            proxy: if i % 3 == 0 {
-                "DIRECT".into()
-            } else if i % 3 == 1 {
-                "Proxy".into()
-            } else {
-                "REJECT".into()
-            },
+            proxy: PROXIES[i % 3].into(),
             size: None,
         })
         .collect()
@@ -1648,6 +1618,9 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     }
 }
 
+/// `/traffic` 样本新鲜度上限；超过则改用 connections totals 差分。
+pub const TRAFFIC_FRESH: Duration = Duration::from_millis(2500);
+
 /// `/traffic` 新鲜样本优先；否则用 connections totals 差分。
 fn apply_rates_from_traffic_or_delta(
     g: &mut HostInner,
@@ -1655,8 +1628,6 @@ fn apply_rates_from_traffic_or_delta(
     download_total: u64,
     now: Instant,
 ) {
-    const TRAFFIC_FRESH: Duration = Duration::from_millis(2500);
-
     if let Some(feed) = g.traffic_feed.as_ref() {
         if let Some(sample) = feed.latest(TRAFFIC_FRESH) {
             g.snapshot.up_rate = sample.up_rate;
@@ -1947,8 +1918,11 @@ pub struct TickOutcome {
 }
 
 /// stub / 真源概况带刷新间隔（同源，避免 UI 双时钟漂移）。
-pub const STUB_TICK: Duration = Duration::from_millis(500);
-pub const LIVE_TICK: Duration = STUB_TICK;
+/// UI / Host 共用 tick 间隔（stub 与 live 相同，避免双常量漂移）。
+pub const UI_TICK: Duration = Duration::from_millis(500);
+/// 兼容别名。
+pub const STUB_TICK: Duration = UI_TICK;
+pub const LIVE_TICK: Duration = UI_TICK;
 
 #[cfg(test)]
 mod tests {
@@ -2205,7 +2179,17 @@ mod tests {
     /// 回归：tick 间隔 stub/live 同源（避免 UI 双时钟漂移）。
     #[test]
     fn stub_and_live_tick_equal() {
-        assert_eq!(STUB_TICK, LIVE_TICK);
+        assert_eq!(UI_TICK, Duration::from_millis(500));
+        assert_eq!(STUB_TICK, UI_TICK);
+        assert_eq!(LIVE_TICK, UI_TICK);
+        assert_eq!(TRAFFIC_FRESH, Duration::from_millis(2500));
+    }
+
+    #[test]
+    fn rate_source_as_str_labels() {
+        assert_eq!(RateSource::TrafficStream.as_str(), "traffic");
+        assert_eq!(RateSource::TotalsDelta.as_str(), "totals-delta");
+        assert_eq!(RateSource::Stub.as_str(), "stub");
     }
 
     /// 回归：map_connections 空 host/port/source 不 panic，填 "—"。

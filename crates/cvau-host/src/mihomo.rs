@@ -1,17 +1,5 @@
-//! Mihomo external-controller HTTP 客户端。
-//!
-//! - `/connections`：连接表 + 累计流量（totals 差分作速率 fallback）
-//! - `/proxies`：代理/策略组列表（失败则 Host 侧 stub）
-//! - `PUT /proxies/{group}`：选节点
-//! - `GET /proxies/{name}/delay`：单节点延迟测速
-//! - `GET /group/{name}/delay`：策略组批量测速
-//! - `/rules`：规则只读列表（失败则 Host 侧 stub）
-//! - `GET|PATCH /configs`：代理模式 rule/global/direct · TUN `tun.enable`
-//! - `PUT /configs?force=`：整份配置热加载（path 或 payload）
-//! - `/traffic`：实时 B/s — 见 [`crate::traffic`]（HTTP 流 ≡ WS schema）
-//! - `/logs`：日志流 — 见 [`crate::logs`]（HTTP 流 ≡ WS schema）
-//!
-//! 契约对齐上游 Clash Meta / Mihomo REST。
+//! Mihomo external-controller HTTP：connections / proxies / delay / rules / configs / TUN。
+//! `/traffic`·`/logs` 流见 [`crate::traffic`] / [`crate::logs`]。
 
 use std::collections::HashMap;
 
@@ -734,5 +722,11 @@ mod tests {
         assert!(rows[0].size.is_none());
         assert_eq!(rows[1].proxy, "DIRECT");
         assert_eq!(rows[1].size, Some(0));
+    }
+
+    #[test]
+    fn map_rules_empty_payload() {
+        let p: RulesPayload = serde_json::from_str(r#"{"rules":[]}"#).unwrap();
+        assert!(map_rules(&p).is_empty());
     }
 }

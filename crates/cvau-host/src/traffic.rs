@@ -12,7 +12,7 @@ use crate::util::{consume_ndjson_lines, open_bearer_stream, run_reconnect_loop};
 
 /// `/traffic` 单条推送。
 #[derive(Debug, Clone, Deserialize)]
-pub struct TrafficPayload {
+pub(crate) struct TrafficPayload {
     #[serde(default)]
     pub up: u64,
     #[serde(default)]
@@ -25,7 +25,7 @@ pub struct TrafficPayload {
 
 /// 最近一次成功样本。
 #[derive(Debug, Clone)]
-pub struct TrafficSample {
+pub(crate) struct TrafficSample {
     pub up_rate: u64,
     pub down_rate: u64,
     pub up_total: Option<u64>,
@@ -36,7 +36,6 @@ pub struct TrafficSample {
 #[derive(Debug, Default)]
 struct FeedState {
     sample: Option<TrafficSample>,
-    last_err: Option<String>,
 }
 
 /// 后台订阅 `/traffic`；UI/Host 只读 [`TrafficFeed::latest`]。
@@ -75,10 +74,6 @@ impl TrafficFeed {
         }
     }
 
-    pub fn last_error(&self) -> Option<String> {
-        self.state.lock().ok().and_then(|g| g.last_err.clone())
-    }
-
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut g) = self.join.lock() {
@@ -105,22 +100,14 @@ fn traffic_loop(
     run_reconnect_loop(
         &stop,
         || open_bearer_stream(&url, secret.as_deref(), Duration::from_secs(5)),
-        || {
-            if let Ok(mut g) = state.lock() {
-                g.last_err = None;
-            }
-        },
-        |e| {
-            if let Ok(mut g) = state.lock() {
-                g.last_err = Some(e);
-            }
-        },
+        || {},
+        |_| {},
         |reader| {
             consume_ndjson_lines(
                 reader,
                 &stop,
-                |trimmed| match serde_json::from_str::<TrafficPayload>(trimmed) {
-                    Ok(p) => {
+                |trimmed| {
+                    if let Ok(p) = serde_json::from_str::<TrafficPayload>(trimmed) {
                         if let Ok(mut g) = state.lock() {
                             g.sample = Some(TrafficSample {
                                 up_rate: p.up,
@@ -129,20 +116,10 @@ fn traffic_loop(
                                 down_total: p.down_total,
                                 at: Instant::now(),
                             });
-                            g.last_err = None;
-                        }
-                    }
-                    Err(e) => {
-                        if let Ok(mut g) = state.lock() {
-                            g.last_err = Some(format!("traffic json: {e}"));
                         }
                     }
                 },
-                |e| {
-                    if let Ok(mut g) = state.lock() {
-                        g.last_err = Some(format!("traffic {e}"));
-                    }
-                },
+                |_| {},
             );
         },
     );

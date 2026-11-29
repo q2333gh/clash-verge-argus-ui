@@ -282,4 +282,21 @@ mod tests {
         }
         assert!(c.png.is_some());
     }
+
+    /// 量程剧变（≥1.8×）强制全量重绘路径，仍产出 PNG。
+    #[test]
+    fn sparkline_full_redraw_on_scale_jump() {
+        let cols = (CHART_W / COL_W) as usize;
+        let mut h = RateHistory::new();
+        let mut c = SparklineCache::default();
+        for _ in 0..=cols {
+            h.push(100, 100);
+            assert!(c.sync(&h));
+        }
+        let before = c.png.clone();
+        h.push(10_000, 10_000); // 100× jump → scale_compatible false
+        assert!(c.sync(&h));
+        assert!(c.png.as_ref().map(|p| p.len() > 32).unwrap_or(false));
+        assert_ne!(c.png, before);
+    }
 }
