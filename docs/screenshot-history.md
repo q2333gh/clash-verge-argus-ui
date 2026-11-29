@@ -4,15 +4,21 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
-## v0.1.9 — smooth ECG traffic curves（#29+#31）
+## v0.1.13 — Argus pixel-AA ECG（#33–#36）
 
-基线：Hermite cubic densify · 2026-11-29 · Home（light）· Auto→fallback-stub（Y9 external-controller 关）
+基线：`8841ce5` · 2026-11-29 · Home（light）· fallback-stub
 
-![v0.1.9 Home light](screenshots/v0.1.9.png)
+![v0.1.13 Home light](screenshots/v0.1.13.png)
 
 同帧副本：[`latest.png`](screenshots/latest.png)
 
-Traffic 位图：Hermite cubic densify + area（Argus 取向）；不再显示块字符条。
+Traffic：Argus `taskbar_draw` 逐像素距离场 AA + monotone 采样 + 50ms EMA；stub 慢波 `(sin+1)/2`（无 `|sin|` 尖谷）。
+
+## v0.1.9 — first ECG pass（#29+#31）
+
+基线：Hermite cubic densify · 2026-11-29 · Home（light）· Auto→fallback-stub
+
+![v0.1.9 Home light](screenshots/v0.1.9.png)
 
 ## v0.1.8 — theme.json palette + Fluent tokens（#28）
 
