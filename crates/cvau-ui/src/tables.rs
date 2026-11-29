@@ -1,8 +1,6 @@
-//! 虚拟表：行窗口 + 可见行缓存键（delay 抖动时键稳定）。
+//! 虚拟表：行窗口（像素行高驱动）。
 
-use cvau_host::{ConnectionRow, LogRow, ProxyRow, RuleRow};
-
-/// 表体可见窗口（像素行高驱动）。
+/// 表体可见窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowWindow {
     pub first: usize,
@@ -26,40 +24,6 @@ impl RowWindow {
 
     pub fn end(self) -> usize {
         self.first.saturating_add(self.count).min(self.total)
-    }
-}
-
-/// 代理行缓存键：traffic tick 改 delay 时键稳定（name+group）。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ProxyCacheKey {
-    pub name: String,
-    pub group: String,
-}
-
-impl ProxyCacheKey {
-    pub fn from_row(row: &ProxyRow) -> Self {
-        Self {
-            name: row.name.clone(),
-            group: row.group.clone(),
-        }
-    }
-}
-
-/// 以稳定 id 为身份的行键（连接 / 日志 / 规则）。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IdCacheKey {
-    pub id: String,
-}
-
-impl IdCacheKey {
-    pub fn connection(row: &ConnectionRow) -> Self {
-        Self { id: row.id.clone() }
-    }
-    pub fn log(row: &LogRow) -> Self {
-        Self { id: row.id.clone() }
-    }
-    pub fn rule(row: &RuleRow) -> Self {
-        Self { id: row.id.clone() }
     }
 }
 
@@ -90,48 +54,11 @@ impl VirtualTableState {
         let max_y = (total as f32 * self.row_height - self.viewport_height).max(0.0);
         self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
     }
-
-    pub fn visible_proxy_keys(&self, rows: &[ProxyRow]) -> Vec<ProxyCacheKey> {
-        let w = self.window(rows.len());
-        rows.get(w.first..w.end())
-            .unwrap_or(&[])
-            .iter()
-            .map(ProxyCacheKey::from_row)
-            .collect()
-    }
-
-    pub fn visible_connection_keys(&self, rows: &[ConnectionRow]) -> Vec<IdCacheKey> {
-        let w = self.window(rows.len());
-        rows.get(w.first..w.end())
-            .unwrap_or(&[])
-            .iter()
-            .map(IdCacheKey::connection)
-            .collect()
-    }
-
-    pub fn visible_log_keys(&self, rows: &[LogRow]) -> Vec<IdCacheKey> {
-        let w = self.window(rows.len());
-        rows.get(w.first..w.end())
-            .unwrap_or(&[])
-            .iter()
-            .map(IdCacheKey::log)
-            .collect()
-    }
-
-    pub fn visible_rule_keys(&self, rows: &[RuleRow]) -> Vec<IdCacheKey> {
-        let w = self.window(rows.len());
-        rows.get(w.first..w.end())
-            .unwrap_or(&[])
-            .iter()
-            .map(IdCacheKey::rule)
-            .collect()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cvau_host::UiSnapshot;
 
     #[test]
     fn window_overscan_stays_in_bounds() {
@@ -167,31 +94,12 @@ mod tests {
     }
 
     #[test]
-    fn proxy_cache_keys_stable_across_delay_jitter() {
-        let snap = UiSnapshot::placeholder();
-        let st = VirtualTableState::default();
-        let a = st.visible_proxy_keys(&snap.proxies);
-        let mut snap2 = snap.clone();
-        for p in &mut snap2.proxies {
-            if let Some(d) = p.delay_ms.as_mut() {
-                *d += 1;
-            }
-        }
-        let b = st.visible_proxy_keys(&snap2.proxies);
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn connection_cache_keys_use_id() {
-        let snap = UiSnapshot::placeholder();
-        let st = VirtualTableState::default();
-        let a = st.visible_connection_keys(&snap.connections);
-        let mut snap2 = snap.clone();
-        for c in &mut snap2.connections {
-            c.download = c.download.saturating_add(10);
-        }
-        let b = st.visible_connection_keys(&snap2.connections);
-        assert_eq!(a, b);
-        assert!(!a.is_empty());
+    fn scroll_by_clamps_to_content() {
+        let mut st = VirtualTableState::default();
+        st.scroll_by(10_000.0, 10);
+        let max_y = (10.0 * st.row_height - st.viewport_height).max(0.0);
+        assert!((st.scroll_y - max_y).abs() < 0.01);
+        st.scroll_by(-10_000.0, 10);
+        assert!((st.scroll_y - 0.0).abs() < 0.01);
     }
 }

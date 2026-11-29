@@ -262,27 +262,11 @@ fn profile_btn(
 
 fn empty_profiles_hint(p: Palette, locale: crate::i18n::Locale) -> impl IntoElement {
     use crate::i18n::t;
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .gap_2()
-        .p_8()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(p.ink_2)
-                .child(t(locale, "empty.profiles.title")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.ink_3)
-                .child(t(locale, "empty.profiles.hint")),
-        )
+    crate::empty_table_hint(
+        p,
+        t(locale, "empty.profiles.title"),
+        t(locale, "empty.profiles.hint"),
+    )
 }
 
 fn profile_header(p: Palette) -> impl IntoElement {

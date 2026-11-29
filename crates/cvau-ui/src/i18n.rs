@@ -173,4 +173,15 @@ mod tests {
         let miss = t(Locale::ZhCn, "definitely.missing.key");
         assert_eq!(miss, "definitely.missing.key");
     }
+
+    /// Zh 缺键时回退到 en 目录（`locales/en.json` 的 `__test.en_only`）。
+    #[test]
+    fn zh_falls_back_to_en_catalog() {
+        assert_eq!(t(Locale::En, "__test.en_only"), "EN_ONLY");
+        assert_eq!(t(Locale::ZhCn, "__test.en_only"), "EN_ONLY");
+        assert_eq!(
+            t(Locale::ZhCn, "__cvau.missing.forever"),
+            "__cvau.missing.forever"
+        );
+    }
 }

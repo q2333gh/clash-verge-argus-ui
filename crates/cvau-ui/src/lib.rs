@@ -1629,7 +1629,7 @@ pub(crate) fn fluent_btn(
         )
 }
 
-fn empty_table_hint(p: Palette, title: &str, hint: &str) -> impl IntoElement {
+pub(crate) fn empty_table_hint(p: Palette, title: &str, hint: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
