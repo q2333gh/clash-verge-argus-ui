@@ -13,7 +13,7 @@ pub const CHART_W: u32 = 240;
 pub const CHART_H: u32 = 56;
 
 /// 帧间追值系数（`advance`）；越小越「ECG 滑」。
-pub const EASE_ALPHA: f32 = 0.28;
+pub const EASE_ALPHA: f32 = 0.18;
 /// 高斯预平滑核（奇长度）；压掉尖刺再进 cubic。
 const PRE_SMOOTH: &[f32] = &[0.02, 0.07, 0.18, 0.26, 0.30, 0.26, 0.18, 0.07, 0.02];
 
