@@ -25,7 +25,7 @@ use cvau_host::{
     UI_TICK,
 };
 use gpui::{
-    div, img, prelude::*, px, svg, App, Application, Bounds, Context, Image, ImageFormat,
+    div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context, Image, ImageFormat,
     InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
@@ -33,7 +33,10 @@ use i18n::{t, Locale, LocalePref};
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
 use tables::VirtualTableState;
-use theme::{control, dimension, nav_rail_width, radius, Palette, ThemeMode};
+use theme::{
+    control, control_edge, dimension, font_mono, font_sans, font_size, line_height_factor,
+    nav_rail_width, radius, Palette, ThemeMode,
+};
 use tray::{hwnd_from_window, TrayAction, TrayState};
 
 /// UI 根状态（对应 Argus `Desktop`）。
@@ -399,7 +402,9 @@ impl Render for Desktop {
             .size_full()
             .bg(p.window_bg)
             .text_color(p.ink)
-            .font_family("Segoe UI Variable Text")
+            .font_family(font_sans())
+            .text_size(px(font_size()))
+            .line_height(relative(line_height_factor()))
             .child(self.render_toolbar(p, cx))
             .child(
                 div()
@@ -791,7 +796,7 @@ impl Desktop {
                     .items_center()
                     .gap_4()
                     .p_3()
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.layer_strong)
@@ -913,7 +918,7 @@ impl Desktop {
                     .flex_1()
                     .min_h(px(80.))
                     .p_3()
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.layer)
@@ -1006,7 +1011,7 @@ impl Desktop {
         div()
             .id("home-mini-traffic")
             .p_3()
-            .rounded_md()
+            .rounded(px(radius::CARD))
             .border_1()
             .border_color(p.stroke)
             .bg(p.layer_strong)
@@ -1037,14 +1042,14 @@ impl Desktop {
             .when_some(chart_img, |el, img_el| el.child(img_el))
             .child(
                 div()
-                    .font_family("Cascadia Mono")
+                    .font_family(font_mono())
                     .text_sm()
                     .text_color(p.upload)
                     .child(format!("↑ {}", self.sparkline.up)),
             )
             .child(
                 div()
-                    .font_family("Cascadia Mono")
+                    .font_family(font_mono())
                     .text_sm()
                     .text_color(p.download)
                     .child(format!("↓ {}", self.sparkline.down)),
@@ -1126,7 +1131,7 @@ impl Desktop {
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .bg(p.layer)
                     .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
                         let pixel_delta = event.delta.pixel_delta(px(this.proxy_table.row_height));
@@ -1234,7 +1239,7 @@ impl Desktop {
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .bg(p.layer)
                     .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
                         let pixel_delta = event
@@ -1322,7 +1327,7 @@ impl Desktop {
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .bg(p.layer)
                     .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
                         let pixel_delta = event.delta.pixel_delta(px(this.log_table.row_height));
@@ -1463,7 +1468,7 @@ impl Desktop {
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .bg(p.layer)
                     .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
                         let pixel_delta = event.delta.pixel_delta(px(this.rule_table.row_height));
@@ -1553,7 +1558,7 @@ fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoEleme
     div()
         .flex_1()
         .p_3()
-        .rounded_md()
+        .rounded(px(radius::CARD))
         .border_1()
         .border_color(p.stroke)
         .bg(p.layer_strong)
@@ -1591,6 +1596,8 @@ pub(crate) fn toolbar_btn(
 }
 
 /// Fluent 控件按钮；Settings 用 Normal（h32），工具条用 Small。
+///
+/// 含 Argus 式 `control_edge` 底边强化（父级 `relative`）。
 pub(crate) fn fluent_btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -1604,6 +1611,7 @@ pub(crate) fn fluent_btn(
     let label = label.into();
     div()
         .id(id)
+        .relative()
         .h(px(height))
         .px(px(pad_x))
         .rounded(px(radius::CONTROL))
@@ -1618,6 +1626,7 @@ pub(crate) fn fluent_btn(
         .text_color(p.ink)
         .hover(|el| el.bg(p.accent).text_color(p.on_accent))
         .child(label)
+        .child(control_edge(&p))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
@@ -1889,6 +1898,8 @@ pub fn run_gpui_app(host: Host) {
                         ..Default::default()
                     },
                     move |window, cx| {
+                        // Argus ProductSurface：rem = layout.unit（16）。
+                        window.set_rem_size(dimension("unit"));
                         let mut desktop = Desktop::new(host.clone());
                         if let Some(hwnd) = hwnd_from_window(window) {
                             desktop.tray.set_hwnd(hwnd);

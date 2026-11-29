@@ -235,7 +235,7 @@ impl Desktop {
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.stroke)
-                    .rounded_md()
+                    .rounded(px(radius::CARD))
                     .bg(p.layer)
                     .children(if total == 0 {
                         use crate::i18n::t;
