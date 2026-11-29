@@ -4,21 +4,25 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.7 — slim half-push（#25）
+
+基线：`988fda5` · 2026-11-29 · Home（light）· stub 数据源
+
+![v0.1.7 Home light](screenshots/v0.1.7.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
 ## v0.1.6 — slim invariants（#22+#23）
 
 基线：`45fd014` · 2026-11-29 · Home（light）· stub 数据源
 
 ![v0.1.6 Home light](screenshots/v0.1.6.png)
 
-同帧副本：[`latest.png`](screenshots/latest.png)
-
 ## v0.1.3 — token tighten（geometry → Argus layout/radius）
 
 基线：`f8e0168` · 2026-11-29 · Home（light）· stub 数据源
 
 ![v0.1.3 Home light](screenshots/v0.1.3.png)
-
-（历史帧；当前 latest 见上方 v0.1.6）
 
 ## 里程碑截图（未挂版本号）
 
