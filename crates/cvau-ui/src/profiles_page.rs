@@ -169,7 +169,7 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(profile_btn(
+                    .child(crate::toolbar_btn(
                         "btn-profiles-refresh",
                         "刷新",
                         p,
@@ -178,7 +178,7 @@ impl Desktop {
                             this.refresh_profiles();
                         },
                     ))
-                    .child(profile_btn(
+                    .child(crate::toolbar_btn(
                         "btn-profiles-add-url",
                         "添加订阅",
                         p,
@@ -187,7 +187,7 @@ impl Desktop {
                             this.add_profile_from_clipboard();
                         },
                     ))
-                    .child(profile_btn(
+                    .child(crate::toolbar_btn(
                         "btn-profiles-import",
                         "导入",
                         p,
@@ -196,7 +196,7 @@ impl Desktop {
                             this.import_profile_local();
                         },
                     ))
-                    .child(profile_btn(
+                    .child(crate::toolbar_btn(
                         "btn-profiles-open-dir",
                         if self.snapshot.debug_overlay {
                             "打开目录 D3b"
@@ -238,7 +238,14 @@ impl Desktop {
                     .rounded_md()
                     .bg(p.layer)
                     .children(if total == 0 {
-                        vec![empty_profiles_hint(p, self.locale()).into_any_element()]
+                        use crate::i18n::t;
+                        let loc = self.locale();
+                        vec![crate::empty_table_hint(
+                            p,
+                            t(loc, "empty.profiles.title"),
+                            t(loc, "empty.profiles.hint"),
+                        )
+                        .into_any_element()]
                     } else {
                         self.profiles
                             .iter()
@@ -250,45 +257,20 @@ impl Desktop {
     }
 }
 
-fn profile_btn(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    p: Palette,
-    cx: &mut Context<Desktop>,
-    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
-) -> impl IntoElement {
-    crate::toolbar_btn(id, label, p, cx, on_click)
-}
-
-fn empty_profiles_hint(p: Palette, locale: crate::i18n::Locale) -> impl IntoElement {
-    use crate::i18n::t;
-    crate::empty_table_hint(
-        p,
-        t(locale, "empty.profiles.title"),
-        t(locale, "empty.profiles.hint"),
-    )
-}
-
 fn profile_header(p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .text_color(p.ink_3)
-        .border_1()
-        .border_color(p.stroke)
-        .rounded(px(radius::CARD))
-        .bg(p.layer_strong)
-        .child(div().w(px(24.)).child("#"))
-        .child(div().w(px(16.)).child(""))
-        .child(div().w(px(168.)).child("Name"))
-        .child(div().w(px(40.)).child("Kind"))
-        .child(div().w(px(52.)).child("Size"))
-        .child(div().w(px(88.)).child("Traffic"))
-        .child(div().w(px(76.)).child("Expire"))
-        .child(div().w(px(168.)).child("Actions"))
+    crate::table_header(
+        p,
+        &[
+            (Some(24.), "#"),
+            (Some(16.), ""),
+            (Some(168.), "Name"),
+            (Some(40.), "Kind"),
+            (Some(52.), "Size"),
+            (Some(88.), "Traffic"),
+            (Some(76.), "Expire"),
+            (Some(168.), "Actions"),
+        ],
+    )
 }
 
 fn profile_row(
@@ -306,7 +288,7 @@ fn profile_row(
     let name_upd = name.clone();
     let name_act = name.clone();
     let name_del = name.clone();
-    let size = format_size(row.size);
+    let size = cvau_host::format_bytes(row.size);
     let kind = row.kind.as_str().to_string();
     let can_upd = row.has_update_url;
     let is_active = row.active;
@@ -445,8 +427,4 @@ fn action_chip(
                 cx.notify();
             }),
         )
-}
-
-fn format_size(n: u64) -> String {
-    cvau_host::format_bytes(n)
 }

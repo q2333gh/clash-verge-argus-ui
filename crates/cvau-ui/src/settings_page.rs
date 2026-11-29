@@ -56,7 +56,6 @@ fn action_btn(
     cx: &mut Context<Desktop>,
     on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
 ) -> impl IntoElement {
-    // Fluent `.btn`：h32 · pad-x 12 · r4
     crate::fluent_btn(id, label, p, control::HEIGHT, control::PAD_X, cx, on_click)
 }
 

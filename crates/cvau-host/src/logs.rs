@@ -14,7 +14,7 @@ use crate::LogRow;
 
 /// `/logs` 单条推送。
 #[derive(Debug, Clone, Deserialize)]
-pub struct LogPayload {
+pub(crate) struct LogPayload {
     #[serde(default, rename = "type")]
     pub typ: String,
     #[serde(default)]
@@ -27,7 +27,6 @@ const CAP: usize = 500;
 struct FeedState {
     lines: VecDeque<LogRow>,
     seq: u64,
-    last_err: Option<String>,
 }
 
 /// 后台订阅 `/logs`；Host 经 [`LogsFeed::drain_into`] 合并进快照。
@@ -77,10 +76,6 @@ impl LogsFeed {
         changed
     }
 
-    pub fn last_error(&self) -> Option<String> {
-        self.state.lock().ok().and_then(|g| g.last_err.clone())
-    }
-
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut g) = self.join.lock() {
@@ -108,22 +103,14 @@ fn logs_loop(
     run_reconnect_loop(
         &stop,
         || open_bearer_stream(&url, secret.as_deref(), Duration::from_secs(30)),
-        || {
-            if let Ok(mut g) = state.lock() {
-                g.last_err = None;
-            }
-        },
-        |e| {
-            if let Ok(mut g) = state.lock() {
-                g.last_err = Some(e);
-            }
-        },
+        || {},
+        |_| {},
         |reader| {
             consume_ndjson_lines(
                 reader,
                 &stop,
-                |trimmed| match serde_json::from_str::<LogPayload>(trimmed) {
-                    Ok(p) => {
+                |trimmed| {
+                    if let Ok(p) = serde_json::from_str::<LogPayload>(trimmed) {
                         if let Ok(mut g) = state.lock() {
                             g.seq = g.seq.wrapping_add(1);
                             let id = format!("L{}", g.seq);
@@ -135,20 +122,10 @@ fn logs_loop(
                             while g.lines.len() > CAP {
                                 g.lines.pop_front();
                             }
-                            g.last_err = None;
-                        }
-                    }
-                    Err(e) => {
-                        if let Ok(mut g) = state.lock() {
-                            g.last_err = Some(format!("logs json: {e}"));
                         }
                     }
                 },
-                |e| {
-                    if let Ok(mut g) = state.lock() {
-                        g.last_err = Some(format!("logs {e}"));
-                    }
-                },
+                |_| {},
             );
         },
     );

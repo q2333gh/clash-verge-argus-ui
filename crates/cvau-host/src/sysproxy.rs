@@ -5,7 +5,7 @@
 
 #![cfg(windows)]
 
-use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 use winreg::RegKey;
 
 const INTERNET_SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -13,22 +13,6 @@ const INTERNET_SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Inte
 /// 默认绕过列表（本机与常见私网）。
 pub const DEFAULT_BYPASS: &str =
     "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
-
-/// 读当前系统代理开关与 server 字符串。
-pub fn get_system_proxy() -> Result<(bool, String, String), String> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu
-        .open_subkey_with_flags(INTERNET_SETTINGS, KEY_QUERY_VALUE)
-        .map_err(|e| format!("open Internet Settings: {e}"))?;
-    let enable = key.get_value::<u32, _>("ProxyEnable").unwrap_or(0) == 1;
-    let server = key
-        .get_value::<String, _>("ProxyServer")
-        .unwrap_or_default();
-    let bypass = key
-        .get_value::<String, _>("ProxyOverride")
-        .unwrap_or_default();
-    Ok((enable, server, bypass))
-}
 
 /// 启用系统代理：`host:port` + bypass。
 pub fn enable_system_proxy(host: &str, port: u16, bypass: &str) -> Result<(), String> {
@@ -107,12 +91,6 @@ fn notify_wininet() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn get_system_proxy_readable() {
-        // 只读：不改系统设置。失败时（极罕见）也只报错不 panic。
-        let _ = get_system_proxy();
-    }
 
     #[test]
     fn default_bypass_nonempty() {

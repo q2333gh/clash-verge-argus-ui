@@ -184,4 +184,23 @@ mod tests {
             "__cvau.missing.forever"
         );
     }
+
+    /// 除 `__test.*` 外，zh-CN / en 键集应对称。
+    #[test]
+    fn locale_catalog_key_parity() {
+        let zh = catalog(Locale::ZhCn);
+        let en = catalog(Locale::En);
+        for k in zh.keys() {
+            if k.starts_with("__test.") {
+                continue;
+            }
+            assert!(en.contains_key(k), "en missing key {k}");
+        }
+        for k in en.keys() {
+            if k.starts_with("__test.") {
+                continue;
+            }
+            assert!(zh.contains_key(k), "zh-CN missing key {k}");
+        }
+    }
 }

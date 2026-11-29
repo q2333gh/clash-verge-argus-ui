@@ -22,7 +22,7 @@ use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
     open_settings_in_editor, DataSourceKind, Host, ProfileRow, ProxyMode, TickOutcome, UiSnapshot,
-    LIVE_TICK, STUB_TICK,
+    UI_TICK,
 };
 use gpui::{
     div, img, prelude::*, px, svg, App, Application, Bounds, Context, Image, ImageFormat,
@@ -385,10 +385,6 @@ impl Desktop {
             format!("{bps} B/s")
         }
     }
-
-    fn format_bytes(n: u64) -> String {
-        cvau_host::format_bytes(n)
-    }
 }
 
 impl Render for Desktop {
@@ -733,8 +729,8 @@ impl Desktop {
                     .child(div().text_xs().text_color(p.ink_3).child("Σ bytes"))
                     .child(div().text_sm().text_color(p.ink_2).child(format!(
                         "↑{}  ↓{}",
-                        Self::format_bytes(self.snapshot.traffic_up),
-                        Self::format_bytes(self.snapshot.traffic_down)
+                        cvau_host::format_bytes(self.snapshot.traffic_up),
+                        cvau_host::format_bytes(self.snapshot.traffic_down)
                     ))),
             )
             .when(debug, |el| {
@@ -854,8 +850,8 @@ impl Desktop {
                             })
                             .child(div().text_xs().text_color(p.ink_3).child(format!(
                                 "Σ ↑{} ↓{}",
-                                Self::format_bytes(self.snapshot.traffic_up),
-                                Self::format_bytes(self.snapshot.traffic_down)
+                                cvau_host::format_bytes(self.snapshot.traffic_up),
+                                cvau_host::format_bytes(self.snapshot.traffic_down)
                             ))),
                     ),
             )
@@ -880,7 +876,7 @@ impl Desktop {
                         ))
                         .child(home_card(
                             "Memory",
-                            &Self::format_bytes(self.snapshot.memory_bytes),
+                            &cvau_host::format_bytes(self.snapshot.memory_bytes),
                             if debug {
                                 "stub/后续 /memory"
                             } else {
@@ -1575,6 +1571,7 @@ fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoEleme
         .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
+/// 小控件按钮（h24 · pad-x 8）。
 pub(crate) fn toolbar_btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -1593,6 +1590,7 @@ pub(crate) fn toolbar_btn(
     )
 }
 
+/// Fluent 控件按钮；Settings 用 Normal（h32），工具条用 Small。
 pub(crate) fn fluent_btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -1648,8 +1646,9 @@ pub(crate) fn empty_table_hint(p: Palette, title: &str, hint: &str) -> impl Into
         .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
-fn proxy_header(p: Palette) -> impl IntoElement {
-    div()
+/// 列宽：`None` = flex_1。
+pub(crate) fn table_header(p: Palette, cols: &[(Option<f32>, &str)]) -> impl IntoElement {
+    let mut el = div()
         .flex()
         .h(px(24.))
         .px_2()
@@ -1659,12 +1658,40 @@ fn proxy_header(p: Palette) -> impl IntoElement {
         .border_1()
         .border_color(p.stroke)
         .rounded(px(radius::CARD))
-        .bg(p.layer_strong)
-        .child(div().w(px(3.)))
-        .child(div().w(px(40.)).child("#"))
-        .child(div().flex_1().child("Name"))
-        .child(div().w(px(88.)).child("Group"))
-        .child(div().w(px(72.)).child("Delay"))
+        .bg(p.layer_strong);
+    for &(w, label) in cols {
+        el = match w {
+            Some(w) => el.child(div().w(px(w)).child(label.to_string())),
+            None => el.child(div().flex_1().child(label.to_string())),
+        };
+    }
+    el
+}
+
+fn table_row_base(id: SharedString, p: Palette) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .h(px(24.))
+        .px_2()
+        .items_center()
+        .text_xs()
+        .border_b_1()
+        .border_color(p.stroke)
+        .hover(|el| el.bg(p.hover))
+}
+
+fn proxy_header(p: Palette) -> impl IntoElement {
+    table_header(
+        p,
+        &[
+            (Some(3.), ""),
+            (Some(40.), "#"),
+            (None, "Name"),
+            (Some(88.), "Group"),
+            (Some(72.), "Delay"),
+        ],
+    )
 }
 
 fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::Stateful<gpui::Div> {
@@ -1678,85 +1705,61 @@ fn proxy_row(index: usize, row: &cvau_host::ProxyRow, p: Palette) -> gpui::State
         Some(_) => p.warning,
         None => p.ink_3,
     };
-    div()
-        .id(SharedString::from(format!(
-            "proxy-{}-{}",
-            row.group, row.name
-        )))
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .cursor_pointer()
-        .border_b_1()
-        .border_color(p.stroke)
-        .when(row.selected, |el| el.bg(p.selected))
-        .hover(|el| el.bg(p.hover))
-        .child(
-            div()
-                .w(px(3.))
-                .h_full()
-                .rounded_sm()
-                .when(row.selected, |el| el.bg(p.accent)),
-        )
-        .child(
-            div()
-                .w(px(40.))
-                .text_color(p.ink_3)
-                .child(format!("{index}")),
-        )
-        .child(
-            div()
-                .flex_1()
-                .when(row.selected, |el| {
-                    el.font_weight(gpui::FontWeight::MEDIUM).text_color(p.ink)
-                })
-                .child(row.name.clone()),
-        )
-        .child(
-            div()
-                .w(px(88.))
-                .text_color(p.ink_2)
-                .child(row.group.clone()),
-        )
-        .child(div().w(px(72.)).text_color(delay_color).child(delay))
+    table_row_base(
+        SharedString::from(format!("proxy-{}-{}", row.group, row.name)),
+        p,
+    )
+    .cursor_pointer()
+    .when(row.selected, |el| el.bg(p.selected))
+    .child(
+        div()
+            .w(px(3.))
+            .h_full()
+            .rounded_sm()
+            .when(row.selected, |el| el.bg(p.accent)),
+    )
+    .child(
+        div()
+            .w(px(40.))
+            .text_color(p.ink_3)
+            .child(format!("{index}")),
+    )
+    .child(
+        div()
+            .flex_1()
+            .when(row.selected, |el| {
+                el.font_weight(gpui::FontWeight::MEDIUM).text_color(p.ink)
+            })
+            .child(row.name.clone()),
+    )
+    .child(
+        div()
+            .w(px(88.))
+            .text_color(p.ink_2)
+            .child(row.group.clone()),
+    )
+    .child(div().w(px(72.)).text_color(delay_color).child(delay))
 }
 
 fn connection_header(p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .text_color(p.ink_3)
-        .border_1()
-        .border_color(p.stroke)
-        .rounded(px(radius::CARD))
-        .bg(p.layer_strong)
-        .child(div().w(px(36.)).child("#"))
-        .child(div().w(px(120.)).child("Source"))
-        .child(div().flex_1().child("Destination"))
-        .child(div().w(px(48.)).child("Net"))
-        .child(div().w(px(120.)).child("Rule"))
-        .child(div().w(px(80.)).child("Process"))
-        .child(div().w(px(80.)).child("Chain"))
-        .child(div().w(px(64.)).child("↓"))
-        .child(div().w(px(64.)).child("↑"))
+    table_header(
+        p,
+        &[
+            (Some(36.), "#"),
+            (Some(120.), "Source"),
+            (None, "Destination"),
+            (Some(48.), "Net"),
+            (Some(120.), "Rule"),
+            (Some(80.), "Process"),
+            (Some(80.), "Chain"),
+            (Some(64.), "↓"),
+            (Some(64.), "↑"),
+        ],
+    )
 }
 
 fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> impl IntoElement {
-    div()
-        .id(SharedString::from(format!("conn-{}", row.id)))
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .border_b_1()
-        .border_color(p.stroke)
-        .hover(|el| el.bg(p.hover))
+    table_row_base(SharedString::from(format!("conn-{}", row.id)), p)
         .child(
             div()
                 .w(px(36.))
@@ -1798,31 +1801,21 @@ fn connection_row(index: usize, row: &cvau_host::ConnectionRow, p: Palette) -> i
             div()
                 .w(px(64.))
                 .text_color(p.download)
-                .child(Desktop::format_bytes(row.download)),
+                .child(cvau_host::format_bytes(row.download)),
         )
         .child(
             div()
                 .w(px(64.))
                 .text_color(p.upload)
-                .child(Desktop::format_bytes(row.upload)),
+                .child(cvau_host::format_bytes(row.upload)),
         )
 }
 
 fn log_header(p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .text_color(p.ink_3)
-        .border_1()
-        .border_color(p.stroke)
-        .rounded(px(radius::CARD))
-        .bg(p.layer_strong)
-        .child(div().w(px(36.)).child("#"))
-        .child(div().w(px(72.)).child("Level"))
-        .child(div().flex_1().child("Message"))
+    table_header(
+        p,
+        &[(Some(36.), "#"), (Some(72.), "Level"), (None, "Message")],
+    )
 }
 
 fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElement {
@@ -1832,16 +1825,7 @@ fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElemen
         "debug" => p.ink_3,
         _ => p.upload,
     };
-    div()
-        .id(SharedString::from(format!("log-{}", row.id)))
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .border_b_1()
-        .border_color(p.stroke)
-        .hover(|el| el.bg(p.hover))
+    table_row_base(SharedString::from(format!("log-{}", row.id)), p)
         .child(
             div()
                 .w(px(36.))
@@ -1858,34 +1842,19 @@ fn log_row(index: usize, row: &cvau_host::LogRow, p: Palette) -> impl IntoElemen
 }
 
 fn rule_header(p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .text_color(p.ink_3)
-        .border_1()
-        .border_color(p.stroke)
-        .rounded(px(radius::CARD))
-        .bg(p.layer_strong)
-        .child(div().w(px(36.)).child("#"))
-        .child(div().w(px(96.)).child("Type"))
-        .child(div().flex_1().child("Payload"))
-        .child(div().w(px(100.)).child("Proxy"))
+    table_header(
+        p,
+        &[
+            (Some(36.), "#"),
+            (Some(96.), "Type"),
+            (None, "Payload"),
+            (Some(100.), "Proxy"),
+        ],
+    )
 }
 
 fn rule_row(index: usize, row: &cvau_host::RuleRow, p: Palette) -> impl IntoElement {
-    div()
-        .id(SharedString::from(format!("rule-{}", row.id)))
-        .flex()
-        .h(px(24.))
-        .px_2()
-        .items_center()
-        .text_xs()
-        .border_b_1()
-        .border_color(p.stroke)
-        .hover(|el| el.bg(p.hover))
+    table_row_base(SharedString::from(format!("rule-{}", row.id)), p)
         .child(
             div()
                 .w(px(36.))
@@ -1948,7 +1917,7 @@ pub fn run_gpui_app(host: Host) {
 
 fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
     cx.spawn(async move |cx| loop {
-        Timer::after(LIVE_TICK.max(STUB_TICK)).await;
+        Timer::after(UI_TICK).await;
         let ok = window
             .update(cx, |desktop, win, cx| {
                 desktop.poll_tray_events(win, cx);
