@@ -15,9 +15,9 @@ pub const CHART_H: u32 = 56;
 /// 帧间追值系数（`advance`）；越小越「ECG 滑」。
 pub const EASE_ALPHA: f32 = 0.28;
 /// 高斯预平滑核（奇长度）；压掉尖刺再进 cubic。
-const PRE_SMOOTH: &[f32] = &[0.06, 0.24, 0.40, 0.24, 0.06];
-/// 每段 cubic densify 步数（Argus `smooth_run` 用 12）。
-const SUBDIV: usize = 16;
+const PRE_SMOOTH: &[f32] = &[0.02, 0.07, 0.18, 0.26, 0.30, 0.26, 0.18, 0.07, 0.02];
+/// 每段 cubic densify 步数（Argus `smooth_run` 用 12；再加密减轻折角感）。
+const SUBDIV: usize = 24;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -373,39 +373,28 @@ fn paint_band(
         );
     }
 
-    // 描边：Catmull-Rom → cubic_to（比纯折线更圆）
+    // 描边：沿 densify 点做 Catmull→cubic（与面积同源，忌稀疏样本折线）
     let mut line = PathBuilder::new();
-    line.move_to(xs[0], ys[0]);
-    if xs.len() == 2 {
-        line.line_to(xs[1], ys[1]);
-    } else if xs.len() > 2 {
-        // 用原始样本点做 CR 控制，再映射到像素 x
-        let last = (n.max(2) - 1) as f32;
-        let pt = |i: usize| -> (f32, f32) {
-            let i = i.min(n - 1);
-            let x = if n == 1 {
-                w * 0.5
-            } else {
-                (i as f32 / last) * (w - 1.0)
-            };
-            (x, y_at(values[i]))
-        };
-        for i in 0..n - 1 {
-            let (x0, y0) = pt(i.saturating_sub(1));
-            let (x1, y1) = pt(i);
-            let (x2, y2) = pt(i + 1);
-            let (x3, y3) = pt((i + 2).min(n - 1));
-            let _ = (x0, x3); // x 控制用段内 1/3
-            let (cy1, cy2) = catmull_bezier(y0, y1, y2, y3);
-            // 峰顶：monotone 已圆；CR 控制点再 clamp 防过冲
-            let cx1 = lerp(x1, x2, 1.0 / 3.0);
-            let cx2 = lerp(x1, x2, 2.0 / 3.0);
-            let cy1 = cy1.clamp(y1.min(y2) - band * 0.05, y1.max(y2) + band * 0.05);
-            let cy2 = cy2.clamp(y1.min(y2) - band * 0.05, y1.max(y2) + band * 0.05);
-            if i == 0 {
-                line.move_to(x1, y1);
+    let m = xs.len();
+    if m >= 2 {
+        line.move_to(xs[0], ys[0]);
+        if m == 2 {
+            line.line_to(xs[1], ys[1]);
+        } else {
+            for i in 0..m - 1 {
+                let y0 = ys[i.saturating_sub(1)];
+                let y1 = ys[i];
+                let y2 = ys[i + 1];
+                let y3 = ys[(i + 2).min(m - 1)];
+                let (cy1, cy2) = catmull_bezier(y0, y1, y2, y3);
+                let x1 = xs[i];
+                let x2 = xs[i + 1];
+                let cx1 = lerp(x1, x2, 1.0 / 3.0);
+                let cx2 = lerp(x1, x2, 2.0 / 3.0);
+                let lo = y1.min(y2) - band * 0.02;
+                let hi = y1.max(y2) + band * 0.02;
+                line.cubic_to(cx1, cy1.clamp(lo, hi), cx2, cy2.clamp(lo, hi), x2, y2);
             }
-            line.cubic_to(cx1, cy1, cx2, cy2, x2, y2);
         }
     }
 
@@ -414,7 +403,7 @@ fn paint_band(
     stroke_paint.anti_alias = true;
     if let Some(path) = line.finish() {
         let stroke = Stroke {
-            width: 1.6,
+            width: 1.75,
             line_join: LineJoin::Round,
             ..Stroke::default()
         };
