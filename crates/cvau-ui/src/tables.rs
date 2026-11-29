@@ -1,4 +1,4 @@
-//! 虚拟表取向：行窗口 + 行缓存键（代理 / 连接 / 日志 / 规则共用窗口逻辑）。
+//! 虚拟表：行窗口 + 可见行缓存键（delay 抖动时键稳定）。
 
 use cvau_host::{ConnectionRow, LogRow, ProxyRow, RuleRow};
 
@@ -29,7 +29,7 @@ impl RowWindow {
     }
 }
 
-/// 代理行缓存键：traffic tick 改 delay 时键稳定（name），避免整表身份重建。
+/// 代理行缓存键：traffic tick 改 delay 时键稳定（name+group）。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProxyCacheKey {
     pub name: String,
@@ -45,38 +45,20 @@ impl ProxyCacheKey {
     }
 }
 
-/// 连接行缓存键：以 Mihomo connection id 为稳定身份。
+/// 以稳定 id 为身份的行键（连接 / 日志 / 规则）。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ConnectionCacheKey {
+pub struct IdCacheKey {
     pub id: String,
 }
 
-impl ConnectionCacheKey {
-    pub fn from_row(row: &ConnectionRow) -> Self {
+impl IdCacheKey {
+    pub fn connection(row: &ConnectionRow) -> Self {
         Self { id: row.id.clone() }
     }
-}
-
-/// 日志行缓存键。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LogCacheKey {
-    pub id: String,
-}
-
-impl LogCacheKey {
-    pub fn from_row(row: &LogRow) -> Self {
+    pub fn log(row: &LogRow) -> Self {
         Self { id: row.id.clone() }
     }
-}
-
-/// 规则行缓存键。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RuleCacheKey {
-    pub id: String,
-}
-
-impl RuleCacheKey {
-    pub fn from_row(row: &RuleRow) -> Self {
+    pub fn rule(row: &RuleRow) -> Self {
         Self { id: row.id.clone() }
     }
 }
@@ -93,7 +75,6 @@ impl Default for VirtualTableState {
     fn default() -> Self {
         Self {
             scroll_y: 0.0,
-            // Argus light 列表密度：略紧于 28
             row_height: 24.0,
             viewport_height: 360.0,
         }
@@ -119,36 +100,33 @@ impl VirtualTableState {
             .collect()
     }
 
-    pub fn visible_connection_keys(&self, rows: &[ConnectionRow]) -> Vec<ConnectionCacheKey> {
+    pub fn visible_connection_keys(&self, rows: &[ConnectionRow]) -> Vec<IdCacheKey> {
         let w = self.window(rows.len());
         rows.get(w.first..w.end())
             .unwrap_or(&[])
             .iter()
-            .map(ConnectionCacheKey::from_row)
+            .map(IdCacheKey::connection)
             .collect()
     }
 
-    pub fn visible_log_keys(&self, rows: &[LogRow]) -> Vec<LogCacheKey> {
+    pub fn visible_log_keys(&self, rows: &[LogRow]) -> Vec<IdCacheKey> {
         let w = self.window(rows.len());
         rows.get(w.first..w.end())
             .unwrap_or(&[])
             .iter()
-            .map(LogCacheKey::from_row)
+            .map(IdCacheKey::log)
             .collect()
     }
 
-    pub fn visible_rule_keys(&self, rows: &[RuleRow]) -> Vec<RuleCacheKey> {
+    pub fn visible_rule_keys(&self, rows: &[RuleRow]) -> Vec<IdCacheKey> {
         let w = self.window(rows.len());
         rows.get(w.first..w.end())
             .unwrap_or(&[])
             .iter()
-            .map(RuleCacheKey::from_row)
+            .map(IdCacheKey::rule)
             .collect()
     }
 }
-
-/// 兼容旧名。
-pub type ProxyTableState = VirtualTableState;
 
 #[cfg(test)]
 mod tests {
@@ -162,6 +140,30 @@ mod tests {
         assert_eq!(w.first, 0);
         assert!(w.count <= 100);
         assert!(w.end() <= 100);
+    }
+
+    /// 属性：任意 scroll/viewport/row_h/total，窗口不越界。
+    #[test]
+    fn row_window_bounds_property() {
+        let cases: &[(f32, f32, f32, usize)] = &[
+            (0.0, 360.0, 24.0, 0),
+            (0.0, 360.0, 24.0, 1),
+            (-10.0, 100.0, 20.0, 50),
+            (9999.0, 200.0, 16.0, 30),
+            (40.0, 1.0, 0.5, 10),
+            (0.0, 0.0, 24.0, 5),
+        ];
+        for &(sy, vh, rh, total) in cases {
+            let w = RowWindow::compute(sy, vh, rh, total);
+            assert!(w.end() <= w.total);
+            assert_eq!(w.count, w.end().saturating_sub(w.first));
+            if total == 0 {
+                assert_eq!(w.first, 0);
+                assert_eq!(w.count, 0);
+            } else {
+                assert!(w.first < total);
+            }
+        }
     }
 
     #[test]

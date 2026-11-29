@@ -21,6 +21,7 @@ use crate::settings::{
     active_profile_name, config_dir, ensure_config_dir, open_directory, open_in_external_editor,
     set_active_profile_name,
 };
+use crate::util::format_bytes;
 
 /// 配置/订阅文件种类（按扩展名）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,22 +351,6 @@ pub fn parse_subscription_userinfo(header: &str) -> SubscriptionUserInfo {
     info
 }
 
-fn format_bytes(n: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let v = n as f64;
-    if v >= GB {
-        format!("{:.2} GB", v / GB)
-    } else if v >= MB {
-        format!("{:.1} MB", v / MB)
-    } else if v >= KB {
-        format!("{:.0} KB", v / KB)
-    } else {
-        format!("{n} B")
-    }
-}
-
 fn format_unix_date(secs: u64) -> String {
     // 无 chrono 依赖：用简易公历换算到 YYYY-MM-DD（UTC）
     let z = secs / 86_400;
@@ -484,15 +469,6 @@ pub fn update_subscription(path: &Path) -> Result<ProfileUpdateResult, String> {
     })
 }
 
-/// 兼容旧调用名：走真更新；无 URL 时返回说明字符串（不 panic）。
-pub fn update_subscription_stub(name: &str) -> String {
-    let path = profiles_dir().join(name);
-    match update_subscription(&path) {
-        Ok(r) => format!("已更新 · {} · {} B · {}", r.name, r.bytes, r.url_host),
-        Err(e) => format!("更新订阅失败 · {name} · {e}"),
-    }
-}
-
 fn unique_profile_path(preferred_stem: &str, ext: &str) -> PathBuf {
     let dir = profiles_dir();
     let base = sanitize_stem(preferred_stem);
@@ -516,7 +492,7 @@ fn unique_profile_path(preferred_stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
-fn sanitize_stem(s: &str) -> String {
+pub(crate) fn sanitize_stem(s: &str) -> String {
     let s = s.trim();
     let mut out: String = s
         .chars()
@@ -877,5 +853,40 @@ mod tests {
     fn format_unix_date_epoch() {
         assert_eq!(format_unix_date(0), "1970-01-01");
         assert_eq!(format_unix_date(86_400), "1970-01-02");
+    }
+
+    /// 属性：sanitize_stem 输出仅安全字符、非空、≤64。
+    #[test]
+    fn sanitize_stem_property_table() {
+        let cases = [
+            ("", "profile"),
+            ("a b/c", "a_b_c"),
+            ("OK_Name-1", "OK_Name-1"),
+            ("foo.yaml", "foo"),
+            ("!!!", "___"),
+            (&"x".repeat(80), &"x".repeat(64)),
+        ];
+        for (raw, want) in cases {
+            let out = sanitize_stem(raw);
+            assert_eq!(out, want, "raw={raw}");
+            assert!(!out.is_empty());
+            assert!(out.len() <= 64);
+            assert!(out
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'));
+        }
+    }
+
+    /// 回归：userinfo 乱序/空白/未知键可解析。
+    #[test]
+    fn parse_userinfo_messy_header() {
+        let info = parse_subscription_userinfo(
+            "  download = 9 ; unknown=1; upload=1;; total=10 ; expire=0 ",
+        );
+        assert_eq!(info.upload, Some(1));
+        assert_eq!(info.download, Some(9));
+        assert_eq!(info.total, Some(10));
+        assert_eq!(info.expire, Some(0));
+        assert!(info.expire_label().is_none()); // 0 = 无到期
     }
 }

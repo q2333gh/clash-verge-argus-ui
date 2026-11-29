@@ -1,23 +1,5 @@
-//! GPUI UI 层：导航、主题 token、区域失效、虚拟表、Settings、迷你曲线。
-//!
-//! 目录约定（对齐 Argus，不抄业务）：
-//! - `nav` — 侧栏页面枚举
-//! - `theme` — Argus `token` / `theme.json`（D5）
-//! - `regions` — 按因失效账本
-//! - `tables` — 虚拟表窗口 / 行缓存键
-//! - `charts` — Home 迷你流量曲线（采样时钟）
-//! - `settings_page` — Settings 分组壳（D3b 外置编辑）
-//!
-//! 真源参考：`q2333gh/Argus` 的 `src-gpui/`（本仓不整仓 vendoring）。
-//! P1：侧栏与概况带读同一 `UiSnapshot` 流量字段；Connections 虚拟表。
-//! P2：Settings 持久化 + 分组壳。
-//! P3：`/traffic` 速率 + Home D4c 混合 + `/proxies` 真列表。
-//! P3b：Logs `/logs` · Rules `/rules` · Home 迷你曲线。
-//! P3c：代理模式切换 · Proxies 选节点 · 托盘 stub 入口。
-//! P3d：真 Windows 托盘 · Profiles 本地目录轻量页。
-//! P3e：Proxies 测速 · Profiles 订阅真下载 · 系统代理 disabled 说明 · 列表密度。
-//! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
-//! P3g：tiny-skia 曲线位图 · 测速进度/并行 · Profiles 定时刷新。
+//! GPUI UI：Desktop / nav / theme(D5) / regions / 虚拟表 / charts / Settings / Profiles / tray。
+//! 真源参考 Argus `src-gpui/`（不整仓 vendoring）；侧栏与概况带读同一 `UiSnapshot`。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -405,19 +387,7 @@ impl Desktop {
     }
 
     fn format_bytes(n: u64) -> String {
-        const KB: f64 = 1024.0;
-        const MB: f64 = KB * 1024.0;
-        const GB: f64 = MB * 1024.0;
-        let v = n as f64;
-        if v >= GB {
-            format!("{:.2} GB", v / GB)
-        } else if v >= MB {
-            format!("{:.1} MB", v / MB)
-        } else if v >= KB {
-            format!("{:.0} KB", v / KB)
-        } else {
-            format!("{n} B")
-        }
+        cvau_host::format_bytes(n)
     }
 }
 
@@ -1554,29 +1524,29 @@ fn rgba_transparent() -> gpui::Rgba {
 }
 
 fn vital_chip(label: &str, value: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .child(div().text_xs().text_color(p.ink_3).child(label.to_string()))
-        .child(
-            div()
-                .text_xl()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color)
-                .child(value.to_string()),
-        )
+    metric_block(label, value, color, p, false)
 }
 
 fn home_stat(label: &str, value: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .min_w(px(96.))
-        .child(div().text_xs().text_color(p.ink_3).child(label.to_string()))
+    metric_block(label, value, color, p, true)
+}
+
+fn metric_block(
+    label: &str,
+    value: &str,
+    color: gpui::Rgba,
+    p: Palette,
+    home: bool,
+) -> impl IntoElement {
+    let mut el = div().flex().flex_col();
+    if home {
+        el = el.gap_1().min_w(px(96.));
+    }
+    el.child(div().text_xs().text_color(p.ink_3).child(label.to_string()))
         .child(
             div()
-                .text_lg()
+                .when(home, |d| d.text_lg())
+                .when(!home, |d| d.text_xl())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(value.to_string()),
@@ -1605,10 +1575,30 @@ fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoEleme
         .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
 }
 
-fn toolbar_btn(
+pub(crate) fn toolbar_btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     p: Palette,
+    cx: &mut Context<Desktop>,
+    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
+) -> impl IntoElement {
+    fluent_btn(
+        id,
+        label,
+        p,
+        control::HEIGHT_SMALL,
+        control::PAD_X_SMALL,
+        cx,
+        on_click,
+    )
+}
+
+pub(crate) fn fluent_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    height: f32,
+    pad_x: f32,
     cx: &mut Context<Desktop>,
     on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
 ) -> impl IntoElement {
@@ -1616,8 +1606,8 @@ fn toolbar_btn(
     let label = label.into();
     div()
         .id(id)
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
+        .h(px(height))
+        .px(px(pad_x))
         .rounded(px(radius::CONTROL))
         .flex()
         .items_center()

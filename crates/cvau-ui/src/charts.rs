@@ -241,6 +241,16 @@ mod tests {
     use cvau_host::RateHistory;
 
     #[test]
+    fn scale_compatible_table() {
+        assert!(!scale_compatible(0, 10));
+        assert!(!scale_compatible(10, 0));
+        assert!(scale_compatible(100, 100));
+        assert!(scale_compatible(100, 179));
+        assert!(!scale_compatible(100, 180));
+        assert!(!scale_compatible(100, 200));
+    }
+
+    #[test]
     fn cache_rebuilds_only_on_new_sample() {
         let mut h = RateHistory::new();
         h.push(100, 200);

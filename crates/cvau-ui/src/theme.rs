@@ -184,12 +184,6 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
     }
 }
 
-/// 动效档位时长（Argus token：`t-med` / `t-slow`）。
-pub mod motion {
-    pub const T_MED_MS: u64 = 167;
-    pub const T_SLOW_MS: u64 = 250;
-}
-
 /// 圆角分级（Argus 代码约定；不在 theme.json 内）。
 ///
 /// - **4** Fluent 按钮/控件

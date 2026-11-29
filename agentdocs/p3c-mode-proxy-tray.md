@@ -36,7 +36,7 @@ PUT /proxies/{group}
 
 1. 真系统托盘常用 `tray-icon` + `muda`，但需与 GPUI **WindowHandle** 的 hide/show、关闭拦截绑定。
 2. 本仓尚未引入 Argus 式 `platform/` 窗口钩子；硬接 crate 无法完成「最小化到托盘后窗口真正消失」。
-3. 因此交付 **动作通道 + 状态字**（`cvau_ui::tray::TrayStub`），工具栏可演示语义；Exit **不** `process::exit`（保护 headless/测试）。
+3. 因此交付 **动作通道 + 状态字**（`cvau_ui::tray::TrayState`），工具栏可演示语义；Exit **不** `process::exit`（保护 headless/测试）。
 
 **下一步（真托盘）** → **已在 P3d 落地**，见 [`p3d-profiles-real-tray.md`](p3d-profiles-real-tray.md)。
 

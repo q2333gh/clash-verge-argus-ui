@@ -165,9 +165,6 @@ impl TrayState {
     }
 }
 
-/// 兼容旧测试名。
-pub type TrayStub = TrayState;
-
 #[cfg(windows)]
 struct SystemTrayHold {
     _tray: tray_icon::TrayIcon,

@@ -257,31 +257,7 @@ fn profile_btn(
     cx: &mut Context<Desktop>,
     on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
 ) -> impl IntoElement {
-    let id = id.into();
-    let label = label.into();
-    div()
-        .id(id)
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .bg(p.control)
-        .border_1()
-        .border_color(p.stroke)
-        .text_xs()
-        .text_color(p.ink)
-        .hover(|el| el.bg(p.accent).text_color(p.on_accent))
-        .child(label)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                on_click(this, cx);
-                cx.notify();
-            }),
-        )
+    crate::toolbar_btn(id, label, p, cx, on_click)
 }
 
 fn empty_profiles_hint(p: Palette, locale: crate::i18n::Locale) -> impl IntoElement {
@@ -488,14 +464,5 @@ fn action_chip(
 }
 
 fn format_size(n: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    let v = n as f64;
-    if v >= MB {
-        format!("{:.1} MB", v / MB)
-    } else if v >= KB {
-        format!("{:.0} KB", v / KB)
-    } else {
-        format!("{n} B")
-    }
+    cvau_host::format_bytes(n)
 }

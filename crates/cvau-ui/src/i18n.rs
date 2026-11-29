@@ -151,6 +151,21 @@ mod tests {
         assert_eq!(LocalePref::En.resolve(), Locale::En);
     }
 
+    /// 属性：LocalePref 规范名 roundtrip；cycle 周期为 3。
+    #[test]
+    fn locale_pref_roundtrip_and_cycle_period() {
+        for pref in [LocalePref::System, LocalePref::ZhCn, LocalePref::En] {
+            assert_eq!(LocalePref::parse(pref.as_str()), Some(pref));
+        }
+        assert_eq!(LocalePref::parse("zh"), Some(LocalePref::ZhCn));
+        assert_eq!(LocalePref::parse("auto"), Some(LocalePref::System));
+        let mut p = LocalePref::System;
+        for _ in 0..3 {
+            p = p.cycle();
+        }
+        assert_eq!(p, LocalePref::System);
+    }
+
     #[test]
     fn missing_key_falls_back() {
         let s = t(Locale::ZhCn, "nav.home");

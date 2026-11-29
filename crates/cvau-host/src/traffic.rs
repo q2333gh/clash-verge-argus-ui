@@ -1,20 +1,14 @@
-//! Mihomo `/traffic` 实时速率（HTTP 流或 WebSocket 等价推送）。
-//!
-//! 契约（MetaCubeX Mihomo API）：
-//! - `GET /traffic`：每秒一条 JSON（HTTP chunked **或** WebSocket）
-//! - 字段：`up`/`down` = B/s；可选 `upTotal`/`downTotal` = 累计字节
-//! - Secret：HTTP 用 `Authorization: Bearer`；WS 也可用 `?token=`
-//!
-//! 本实现优先用 **HTTP 流**（与 WS 同 schema，无需额外 WS crate）。
+//! Mihomo `/traffic` 实时速率（HTTP NDJSON 流 ≡ WS schema）。
 //! 读不到新鲜样本时，由 `Host::tick` 回退到 `/connections` totals 差分。
 
-use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+use crate::util::{consume_ndjson_lines, open_bearer_stream, run_reconnect_loop};
 
 /// `/traffic` 单条推送。
 #[derive(Debug, Clone, Deserialize)]
@@ -54,7 +48,6 @@ pub struct TrafficFeed {
 }
 
 impl TrafficFeed {
-    /// 启动后台线程；`base` 形如 `http://127.0.0.1:9090`。
     pub fn start(base: impl Into<String>, secret: Option<String>) -> Self {
         let base = base.into().trim_end_matches('/').to_string();
         let state = Arc::new(Mutex::new(FeedState::default()));
@@ -72,7 +65,6 @@ impl TrafficFeed {
         }
     }
 
-    /// 若样本年龄 ≤ `max_age` 则返回。
     pub fn latest(&self, max_age: Duration) -> Option<TrafficSample> {
         let g = self.state.lock().ok()?;
         let s = g.sample.as_ref()?;
@@ -110,53 +102,24 @@ fn traffic_loop(
     stop: Arc<AtomicBool>,
 ) {
     let url = format!("{base}/traffic");
-    while !stop.load(Ordering::SeqCst) {
-        match open_traffic_stream(&url, secret.as_deref()) {
-            Ok(reader) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = None;
-                }
-                consume_stream(reader, &state, &stop);
+    run_reconnect_loop(
+        &stop,
+        || open_bearer_stream(&url, secret.as_deref(), Duration::from_secs(5)),
+        || {
+            if let Ok(mut g) = state.lock() {
+                g.last_err = None;
             }
-            Err(e) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = Some(e);
-                }
-                sleep_interruptible(Duration::from_secs(2), &stop);
+        },
+        |e| {
+            if let Ok(mut g) = state.lock() {
+                g.last_err = Some(e);
             }
-        }
-    }
-}
-
-fn open_traffic_stream(url: &str, secret: Option<&str>) -> Result<Box<dyn Read + Send>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_millis(800))
-        // 流式：单次读超时略长于推送间隔；整体不设过短 timeout。
-        .timeout_read(Duration::from_secs(5))
-        .build();
-    let mut req = agent.get(url);
-    if let Some(s) = secret {
-        if !s.is_empty() {
-            req = req.set("Authorization", &format!("Bearer {s}"));
-        }
-    }
-    let resp = req.call().map_err(|e| format!("GET {url}: {e}"))?;
-    Ok(Box::new(resp.into_reader()))
-}
-
-fn consume_stream(reader: Box<dyn Read + Send>, state: &Mutex<FeedState>, stop: &AtomicBool) {
-    let mut buf = BufReader::new(reader);
-    let mut line = String::new();
-    while !stop.load(Ordering::SeqCst) {
-        line.clear();
-        match buf.read_line(&mut line) {
-            Ok(0) => break, // EOF → 重连
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<TrafficPayload>(trimmed) {
+        },
+        |reader| {
+            consume_ndjson_lines(
+                reader,
+                &stop,
+                |trimmed| match serde_json::from_str::<TrafficPayload>(trimmed) {
                     Ok(p) => {
                         if let Ok(mut g) = state.lock() {
                             g.sample = Some(TrafficSample {
@@ -174,26 +137,15 @@ fn consume_stream(reader: Box<dyn Read + Send>, state: &Mutex<FeedState>, stop: 
                             g.last_err = Some(format!("traffic json: {e}"));
                         }
                     }
-                }
-            }
-            Err(e) => {
-                if let Ok(mut g) = state.lock() {
-                    g.last_err = Some(format!("traffic read: {e}"));
-                }
-                break;
-            }
-        }
-    }
-}
-
-fn sleep_interruptible(dur: Duration, stop: &AtomicBool) {
-    let step = Duration::from_millis(100);
-    let mut left = dur;
-    while !stop.load(Ordering::SeqCst) && !left.is_zero() {
-        let slice = left.min(step);
-        thread::sleep(slice);
-        left = left.saturating_sub(slice);
-    }
+                },
+                |e| {
+                    if let Ok(mut g) = state.lock() {
+                        g.last_err = Some(format!("traffic {e}"));
+                    }
+                },
+            );
+        },
+    );
 }
 
 #[cfg(test)]

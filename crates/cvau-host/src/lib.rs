@@ -1,18 +1,7 @@
-//! Rust 宿主：统一 Mihomo/业务状态，向 GPUI 提供快照切片。
+//! Rust 宿主：统一 Mihomo/业务状态，向 GPUI 提供同一份 `UiSnapshot`。
 //!
-//! P1：流量/连接优先接真 Mihomo REST；不可用则清晰 fallback + 可切换 stub。
-//! P2：本地 `settings.json` 持久化；CLI > env > json > 默认。
-//! P3：`/traffic` 速率 + `/proxies`；totals 差分 fallback。
-//! P3b：`/logs` 流 + `/rules` 只读 + Home 速率环形缓冲（采样时钟）。
-//! P3c：代理模式 `PATCH /configs` · 选节点 `PUT /proxies/{group}` · 托盘 stub（壳层）。
-//! P3d：本地 Profiles 目录列表 · 真 Windows 托盘（UI 层 tray-icon）。
-//! P3e：Proxies 延迟测速 · Profiles 订阅真下载 · 系统代理（未接则 disabled 说明）。
-//! P3f：真 WinINET 系统代理 · 关窗到托盘 · Connections 源/目标/规则列。
-//! P3g：tiny-skia 曲线（UI）· 测速进度/并行 · Profiles 定时刷新订阅。
-//! P3h：TUN `PATCH /configs` tun.enable · stub 本地模拟 + 管理员/驱动说明。
-//! P3i：TUN 提权 helper（探测管理员/wintun · UAC 重启 · 说明页；失败可恢复）。
-//! Profiles Verge 级：远程订阅 / 本地导入 / 启用热加载 / 删除 · subscription-userinfo。
-//! 侧栏与概况带共用同一 `UiSnapshot`（无重复订阅）。
+//! 数据面：Mihomo REST/流（traffic/logs/proxies/rules/connections）+ auto fallback stub；
+//! 本机：`settings.json`、Profiles、WinINET 系统代理、TUN 提权探测。
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -27,6 +16,7 @@ mod sysproxy;
 mod traffic;
 #[cfg(windows)]
 mod tun_helper;
+mod util;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
 pub use logs::{LogPayload, LogsFeed};
@@ -35,8 +25,8 @@ pub use profiles::{
     activate_profile, add_subscription_from_clipboard, add_subscription_from_url, delete_profile,
     ensure_profiles_dir, import_local_file, import_local_via_dialog, list_profiles,
     open_profile_in_editor, open_profiles_directory, parse_subscription_userinfo, profiles_dir,
-    resolve_subscription_url, update_subscription, update_subscription_stub, ProfileAddResult,
-    ProfileKind, ProfileRow, ProfileUpdateResult, SubscriptionUserInfo,
+    resolve_subscription_url, update_subscription, ProfileAddResult, ProfileKind, ProfileRow,
+    ProfileUpdateResult, SubscriptionUserInfo,
 };
 pub use settings::{
     active_profile_name, config_dir, ensure_config_dir, load_settings, open_config_directory,
@@ -51,6 +41,7 @@ pub use sysproxy::{
 pub use traffic::{TrafficFeed, TrafficPayload, TrafficSample};
 #[cfg(windows)]
 pub use tun_helper::TunPrereq;
+pub use util::format_bytes;
 
 /// stub / 无 Mihomo 配置时的默认 HTTP 入站口（Clash 常见 7890）。
 pub const DEFAULT_MIXED_PORT: u16 = 7890;
@@ -1948,11 +1939,9 @@ pub struct TickOutcome {
     pub mode_changed: bool,
 }
 
-/// 建议的采样间隔（UI 定时器用）。
+/// stub / 真源概况带刷新间隔（同源，避免 UI 双时钟漂移）。
 pub const STUB_TICK: Duration = Duration::from_millis(500);
-
-/// 真源采样间隔（可与 stub 相同）。
-pub const LIVE_TICK: Duration = Duration::from_millis(500);
+pub const LIVE_TICK: Duration = STUB_TICK;
 
 #[cfg(test)]
 mod tests {
@@ -2103,5 +2092,84 @@ mod tests {
         let msg = host.test_proxies_delay().unwrap();
         assert!(msg.contains("stub"));
         assert!(host.snapshot().proxies.iter().all(|p| p.delay_ms.is_some()));
+    }
+
+    /// 回归：ProxyMode 全表 roundtrip（parse ∘ as_api / as_str）。
+    #[test]
+    fn proxy_mode_roundtrip_table() {
+        for m in ProxyMode::ALL {
+            assert_eq!(ProxyMode::parse(m.as_api()), Some(m));
+            assert_eq!(ProxyMode::parse(m.as_str()), Some(m));
+            assert_eq!(ProxyMode::parse(&m.as_api().to_ascii_uppercase()), Some(m));
+        }
+        assert_eq!(ProxyMode::parse(""), None);
+        assert_eq!(ProxyMode::parse("bogus"), None);
+    }
+
+    /// 不变量：RateHistory 容量恒 ≤ CAP；seq 单调（wrapping 前）。
+    #[test]
+    fn rate_history_cap_and_seq_monotonic() {
+        let mut h = RateHistory::new();
+        let mut prev = 0u64;
+        for i in 0..200u64 {
+            h.push(i, i * 3);
+            assert!(h.len() <= RATE_HISTORY_CAP);
+            assert!(h.sample_seq > prev || prev == u64::MAX);
+            prev = h.sample_seq;
+        }
+        assert_eq!(h.len(), RATE_HISTORY_CAP);
+        assert_eq!(h.max_rate(), 199 * 3);
+    }
+
+    /// 不变量：测速并行/叶上限为正且并行 ≤ 叶上限。
+    #[test]
+    fn delay_test_limits_sane() {
+        const {
+            assert!(DELAY_TEST_PARALLEL > 0);
+            assert!(DELAY_TEST_LEAF_CAP > 0);
+            assert!(DELAY_TEST_PARALLEL <= DELAY_TEST_LEAF_CAP);
+        }
+    }
+
+    /// 回归：tick 间隔 stub/live 同源（避免 UI 双时钟漂移）。
+    #[test]
+    fn stub_and_live_tick_equal() {
+        assert_eq!(STUB_TICK, LIVE_TICK);
+    }
+
+    /// 回归：map_connections 空 host/port/source 不 panic，填 "—"。
+    #[test]
+    fn map_connections_empty_fields_safe() {
+        let raw = r#"{
+            "downloadTotal": 0,
+            "uploadTotal": 0,
+            "connections": [{
+                "id": "c1",
+                "metadata": {
+                    "network": "",
+                    "type": "HTTPS",
+                    "host": "",
+                    "destinationIP": "",
+                    "destinationPort": "",
+                    "sourceIP": "",
+                    "sourcePort": "",
+                    "process": ""
+                },
+                "upload": 0,
+                "download": 0,
+                "chains": [],
+                "rule": "",
+                "rulePayload": ""
+            }]
+        }"#;
+        let p: ConnectionsPayload = serde_json::from_str(raw).unwrap();
+        let rows = map_connections(&p);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].host, "—");
+        assert_eq!(rows[0].source, "—");
+        assert_eq!(rows[0].chain, "—");
+        assert_eq!(rows[0].rule, "—");
+        assert_eq!(rows[0].process, "—");
+        assert_eq!(rows[0].network, "HTTPS");
     }
 }
