@@ -78,7 +78,9 @@ cd X:\code\clash-verge-argus-ui
 
 ### UI 截图（latest）
 
-![侧栏 + 概况带（无 regions 调试条）+ 代理表](docs/screenshots/latest.png)
+![主页 · Argus light（token tighten / v0.1.3）](docs/screenshots/latest.png)
+
+历史版本与里程碑截图： **[截图历史](docs/screenshot-history.md)**（含 `v0.1.3.png` 等可浏览条目）。
 
 ## 仓库布局
 
@@ -100,6 +102,7 @@ agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 | 文档 | 说明 |
 |------|------|
 | **[可执行计划](docs/clash-verge-argus-ui-plan.md)** | 目标、阶段、M1、决策 §6 |
+| **[截图历史](docs/screenshot-history.md)** | 各版本 / 里程碑 UI 截图浏览 |
 | **[DEV / 迭代全自动](agentdocs/dev-loop.md)** | 本地开发、CI、计划→实现→检查→合 main→**Release 池** |
 | **[Windows 打包发布](agentdocs/windows-release.md)** | `build-release` / **`publish-release`**、Release 池召唤、安装运行联 Mihomo |
 | **[Verge 级 Profiles](agentdocs/verge-profiles.md)** | 远程订阅 / 导入 / 启用 PUT payload / 删除 · userinfo |

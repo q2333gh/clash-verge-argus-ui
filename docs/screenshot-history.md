@@ -1,0 +1,38 @@
+# UI 截图历史
+
+按版本浏览 Clash Verge × Argus UI 的主界面截图（Windows · Argus light 默认）。
+
+当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
+
+## v0.1.3 — token tighten（geometry → Argus layout/radius）
+
+基线：`f8e0168` · 2026-11-29 · Home（light）· stub 数据源
+
+![v0.1.3 Home light](screenshots/v0.1.3.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+## 里程碑截图（未挂版本号）
+
+| 标签 | 说明 | 图 |
+|------|------|----|
+| Argus light | 浅色主题落地后的侧栏 + 概况带 | [argus-light.png](screenshots/argus-light.png) |
+| Dark check | 深色主题核对 | [dark-check.png](screenshots/dark-check.png) |
+| M1 stub | 最早 GPUI 壳 stub（侧栏 + 概况带 + 代理表） | [m1-stub.png](screenshots/m1-stub.png) |
+
+### Argus light
+
+![Argus light](screenshots/argus-light.png)
+
+### Dark check
+
+![Dark check](screenshots/dark-check.png)
+
+### M1 stub
+
+![M1 stub](screenshots/m1-stub.png)
+
+## 约定
+
+- 功能合入后抓主窗（`run-stub` / `cvau.exe` + PrintWindow），更新 `latest.png`，并另存 `vX.Y.Z.png`。
+- 新版本在本页顶部追加一节；README「UI 截图」链到本页。
