@@ -4,12 +4,12 @@
 
 use cvau_host::{config_dir, settings_path, DataSourceKind};
 use gpui::{
-    div, prelude::FluentBuilder, Context, InteractiveElement, IntoElement, MouseButton,
+    div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, Styled,
 };
 
 use crate::i18n::{t, LocalePref};
-use crate::theme::{Palette, ThemeMode};
+use crate::theme::{control, radius, Palette, ThemeMode};
 use crate::Desktop;
 
 /// Settings 分组标题。
@@ -46,11 +46,15 @@ fn action_btn(
 ) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
+    // Fluent `.btn`：h32 · pad-x 12 · r4 · 盒内居中
     div()
         .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
+        .h(px(control::HEIGHT))
+        .px(px(control::PAD_X))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
         .bg(p.control)
         .border_1()
@@ -843,9 +847,12 @@ fn theme_mode_btn(
     let label = label.into();
     div()
         .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
+        .h(px(control::HEIGHT_SMALL))
+        .px(px(control::PAD_X_SMALL))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
         .text_xs()
         .border_1()
@@ -883,9 +890,12 @@ fn locale_pref_btn(
     let label = label.into();
     div()
         .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
+        .h(px(control::HEIGHT_SMALL))
+        .px(px(control::PAD_X_SMALL))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
         .text_xs()
         .border_1()
@@ -912,9 +922,12 @@ fn locale_pref_btn(
 
 fn token_swatch(label: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
     div()
-        .px_2()
-        .py_1()
-        .rounded_md()
+        .h(px(control::HEIGHT_SMALL))
+        .px(px(control::PAD_X_SMALL))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
         .bg(color)
         .text_xs()
         .text_color(p.on_accent)

@@ -2,8 +2,12 @@
 //!
 //! 数值对照本机 Argus clone：`resources/theme.json`（light/dark）。
 //! **默认 light**（非暗色优先）。
+//!
+//! 布局尺寸经 [`design`] / [`dimension`] 读 `layout.*`；圆角/控件面与 Argus
+//! Fluent 约定对齐（r4 控件、r6 卡片、r8 飞层），见 [`radius`] / [`control`]。
 
-use gpui::{rgb, Rgba};
+use gpui::{px, rgb, Pixels, Rgba};
+use serde_json::Value;
 
 /// 主题模式。默认 [`ThemeMode::Light`]（Argus 浅色观感）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -186,6 +190,59 @@ pub mod motion {
     pub const T_SLOW_MS: u64 = 250;
 }
 
+/// 圆角分级（Argus 代码约定；不在 theme.json 内）。
+///
+/// - **4** Fluent 按钮/控件
+/// - **6** 卡片/行壳/导航项
+/// - **8** 菜单/对话框（`radius_lg`）
+pub mod radius {
+    pub const CONTROL: f32 = 4.;
+    pub const CARD: f32 = 6.;
+    pub const LG: f32 = 8.;
+}
+
+/// Fluent 控件面（对齐 Argus `button_face` / `.btn` / `.btn.small`）。
+pub mod control {
+    /// `.btn` 高度。
+    pub const HEIGHT: f32 = 32.;
+    /// `.btn.small` 高度。
+    pub const HEIGHT_SMALL: f32 = 24.;
+    /// `.btn` 水平内边距。
+    pub const PAD_X: f32 = 12.;
+    /// `.btn.small` 水平内边距。
+    pub const PAD_X_SMALL: f32 = 8.;
+}
+
+/// CVAU 侧栏宽度（产品选型；Argus 的 `deviceRailWidth`=248 是另一条轨）。
+pub const NAV_RAIL_WIDTH: f32 = 176.;
+
+/// 编译期嵌入的 `resources/theme.json`（与 Argus SoT 镜像）。
+pub fn design() -> &'static Value {
+    static DESIGN: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DESIGN.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../resources/theme.json"))
+            .expect("product theme.json")
+    })
+}
+
+/// `layout.<key>` → [`Pixels`]（Argus `theme::dimension`）。
+pub fn dimension(key: &str) -> Pixels {
+    let n = design()["layout"][key]
+        .as_f64()
+        .unwrap_or_else(|| panic!("missing layout token: {key}")) as f32;
+    px(n)
+}
+
+/// 主题基础字号（theme.json `fontSize`，默认 13）。
+pub fn base_font_size() -> f32 {
+    design()["fontSize"].as_f64().unwrap_or(13.) as f32
+}
+
+/// 侧栏宽度 token（CVAU 常量，非 Argus layout 键）。
+pub fn nav_rail_width() -> Pixels {
+    px(NAV_RAIL_WIDTH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +282,19 @@ mod tests {
         assert_eq!(ThemeMode::Dark.cycle(), ThemeMode::System);
         assert_eq!(ThemeMode::System.cycle(), ThemeMode::Light);
         assert_eq!(ThemeMode::System.as_str(), "system");
+    }
+
+    #[test]
+    fn layout_dimensions_match_theme_json() {
+        assert_eq!(f32::from(dimension("unit")), 16.);
+        assert_eq!(f32::from(dimension("toolbarHeight")), 48.);
+        assert_eq!(f32::from(dimension("vitalsHeight")), 128.);
+        assert_eq!(base_font_size(), 13.);
+        assert_eq!(f32::from(nav_rail_width()), NAV_RAIL_WIDTH);
+        assert_eq!(radius::CONTROL, 4.);
+        assert_eq!(radius::CARD, 6.);
+        assert_eq!(radius::LG, 8.);
+        assert_eq!(control::HEIGHT, 32.);
+        assert_eq!(control::HEIGHT_SMALL, 24.);
     }
 }
