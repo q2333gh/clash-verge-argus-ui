@@ -2,20 +2,18 @@
 //!
 //! - 输入：`UiSnapshot.rate_history`（Host tick 才 `push`）
 //! - 输出：块字符 sparkline + tiny-skia PNG 位图；仅当 `sample_seq` 变化时重建
-//! - 位图：新采样优先「左移缓存 + 只画右缘新列」（平移取向）；量程剧变则全量重绘
+//! - 位图：连续折线 + 半透明面积（lerp / 圆角描边），**不是**分列柱状跳动
 //! - 无 WS / 无 `/traffic` 时：仍读同一缓冲（stub 或 totals-delta 采样）
 
 use cvau_host::RateHistory;
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-/// 块字符阶梯（低→高）。
+/// 块字符阶梯（低→高）——仅作调试文字条，位图已改为连续曲线。
 const BARS: &[char] = &['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 /// 位图宽高（逻辑像素）。
 pub const CHART_W: u32 = 240;
 pub const CHART_H: u32 = 56;
-/// 每个采样占的列宽（像素）。
-const COL_W: u32 = 4;
 
 /// 按采样缓冲生成下行速率 sparkline（采样驱动，非帧驱动）。
 pub fn sparkline_down(history: &RateHistory) -> String {
@@ -41,7 +39,11 @@ fn sparkline_of(history: &RateHistory, pick: impl Fn((u64, u64)) -> u64) -> Stri
     }
 }
 
-/// 缓存：仅 `sample_seq` 变化时重建字符串与位图（对齐 Argus「帧只平移 / 采样才重绘」）。
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// 缓存：仅 `sample_seq` 变化时重建字符串与位图（对齐 Argus「采样才重绘」）。
 #[derive(Debug, Default)]
 pub struct SparklineCache {
     pub last_seq: u64,
@@ -49,9 +51,7 @@ pub struct SparklineCache {
     pub down: String,
     /// PNG 字节（供 `gpui::img(Image::from_bytes(...))`）。
     pub png: Option<Vec<u8>>,
-    /// 上次量程（用于判断是否需全量重绘）。
-    last_max: u64,
-    /// 内部 pixmap（滚动平移用）。
+    /// 内部 pixmap。
     pixmap: Option<Pixmap>,
 }
 
@@ -62,7 +62,6 @@ impl Clone for SparklineCache {
             up: self.up.clone(),
             down: self.down.clone(),
             png: self.png.clone(),
-            last_max: self.last_max,
             pixmap: self.pixmap.as_ref().and_then(|p| {
                 let mut n = Pixmap::new(p.width(), p.height())?;
                 n.data_mut().copy_from_slice(p.data());
@@ -78,29 +77,12 @@ impl SparklineCache {
         if self.last_seq == history.sample_seq && self.png.is_some() && !self.up.is_empty() {
             return false;
         }
-        let prev_seq = self.last_seq;
         self.last_seq = history.sample_seq;
         self.up = sparkline_up(history);
         self.down = sparkline_down(history);
 
         let max = history.max_rate().max(1);
-        let seq_delta = history.sample_seq.wrapping_sub(prev_seq);
-        let cols = (CHART_W / COL_W) as usize;
-        // 样本未铺满整幅时全量重绘（避免左移把左侧列冲掉）；铺满后才「左移 + 右缘新列」。
-        let filled = history.len() >= cols;
-        let can_scroll = self.pixmap.is_some()
-            && filled
-            && seq_delta == 1
-            && scale_compatible(self.last_max, max);
-
-        if can_scroll {
-            if let Some(sample) = history.iter().last() {
-                self.scroll_paint_column(sample, max);
-            }
-        } else {
-            self.full_redraw(history, max);
-        }
-        self.last_max = max;
+        self.full_redraw(history, max);
         self.png = self.pixmap.as_ref().and_then(|pm| pm.encode_png().ok());
         true
     }
@@ -114,93 +96,148 @@ impl SparklineCache {
         self.pixmap.as_mut().expect("pixmap")
     }
 
+    /// 全量重绘：上半区上行、下半区下行，连续 polyline + area（Argus sparkline 取向）。
     fn full_redraw(&mut self, history: &RateHistory, max: u64) {
         let pm = self.ensure_pixmap();
         pm.fill(Color::from_rgba8(0xf7, 0xf5, 0xf0, 0xff));
-        let samples: Vec<_> = history.iter().collect();
+        let samples: Vec<(u64, u64)> = history.iter().collect();
         if samples.is_empty() {
+            paint_midline(pm);
             return;
         }
-        let cols = (CHART_W / COL_W) as usize;
-        let start = samples.len().saturating_sub(cols);
-        for (i, sample) in samples[start..].iter().enumerate() {
-            let x = (i as u32) * COL_W;
-            paint_column(pm, x, *sample, max);
-        }
-    }
 
-    /// 左移 COL_W，右侧画最新采样列。
-    fn scroll_paint_column(&mut self, sample: (u64, u64), max: u64) {
-        let pm = self.ensure_pixmap();
-        let w = pm.width();
-        let h = pm.height();
-        let shift = COL_W;
-        // 逐行 memmove 左移
-        let stride = (w * 4) as usize;
-        let data = pm.data_mut();
-        for y in 0..h as usize {
-            let row = y * stride;
-            let src = row + (shift as usize) * 4;
-            let dst = row;
-            let len = (w.saturating_sub(shift) as usize) * 4;
-            if src + len <= data.len() && dst + len <= data.len() {
-                data.copy_within(src..src + len, dst);
-            }
-        }
-        // 清空右缘
-        let x0 = w.saturating_sub(shift);
-        fill_rect(
+        let h = CHART_H as f32;
+        let mid = h * 0.5;
+        let pad = 2.0;
+        let up_vals: Vec<f32> = samples
+            .iter()
+            .map(|(u, _)| ((*u as f64 / max as f64) as f32).clamp(0.0, 1.0))
+            .collect();
+        let down_vals: Vec<f32> = samples
+            .iter()
+            .map(|(_, d)| ((*d as f64 / max as f64) as f32).clamp(0.0, 1.0))
+            .collect();
+
+        // ↑ upload：中线向上（ECG 上半）
+        paint_band(
             pm,
-            x0,
-            0,
-            shift,
-            h,
-            Color::from_rgba8(0xf7, 0xf5, 0xf0, 0xff),
+            &up_vals,
+            0.0,
+            mid,
+            true,
+            Color::from_rgba8(0x2f, 0x9e, 0x44, 0xff),
+            pad,
         );
-        paint_column(pm, x0, sample, max);
+        // ↓ download：中线向下（ECG 下半）
+        paint_band(
+            pm,
+            &down_vals,
+            mid,
+            h,
+            false,
+            Color::from_rgba8(0x1c, 0x7e, 0xd6, 0xff),
+            pad,
+        );
+        paint_midline(pm);
     }
 }
 
-fn scale_compatible(old: u64, new: u64) -> bool {
-    if old == 0 || new == 0 {
-        return false;
+/// 在 `[top, bottom]` 带内画连续面积 + 描边。
+/// `grow_up`：true = 自底边向上生长（上行）；false = 自顶边向下生长（下行）。
+///
+/// 曲线按像素列 **lerp** 相邻采样（对齐 Argus `taskbar_draw::sparkline`），
+/// 再走 tiny-skia 抗锯齿 polyline/area——避免旧版 `COL_W` 柱状跳动。
+fn paint_band(
+    pm: &mut Pixmap,
+    values: &[f32],
+    top: f32,
+    bottom: f32,
+    grow_up: bool,
+    color: Color,
+    pad: f32,
+) {
+    let n = values.len();
+    if n == 0 {
+        return;
     }
-    let lo = old.min(new) as f64;
-    let hi = old.max(new) as f64;
-    hi / lo < 1.8
+    let w = pm.width() as f32;
+    let band = (bottom - top - pad * 2.0).max(1.0);
+    let baseline = if grow_up { bottom - pad } else { top + pad };
+
+    let y_at = |v: f32| -> f32 {
+        let amp = band * v.clamp(0.0, 1.0);
+        if grow_up {
+            baseline - amp
+        } else {
+            baseline + amp
+        }
+    };
+
+    // 像素级连续采样：x∈[0,w] 上对相邻样本做线性插值（ECG 平滑感）
+    let last = (n.max(2) - 1) as f32;
+    let sample_y = |x: f32| -> f32 {
+        if n == 1 {
+            return y_at(values[0]);
+        }
+        let f = ((x / w).clamp(0.0, 1.0) * last).clamp(0.0, last);
+        let i = f.floor() as usize;
+        let j = (i + 1).min(n - 1);
+        let t = f - i as f32;
+        y_at(lerp(values[i], values[j], t))
+    };
+
+    // 每列一个点 → 连续 polyline（比「每采样一柱」密得多）
+    let cols = pm.width().max(2) as usize;
+    let mut area = PathBuilder::new();
+    let mut line = PathBuilder::new();
+    let y0 = sample_y(0.0);
+    area.move_to(0.0, baseline);
+    area.line_to(0.0, y0);
+    line.move_to(0.0, y0);
+    for c in 1..cols {
+        let x = c as f32;
+        let y = sample_y(x);
+        area.line_to(x, y);
+        line.line_to(x, y);
+    }
+    area.line_to(w - 1.0, baseline);
+    area.close();
+
+    let mut fill_paint = Paint::default();
+    fill_paint.set_color(with_alpha(color, 0.18));
+    fill_paint.anti_alias = true;
+    if let Some(path) = area.finish() {
+        pm.fill_path(
+            &path,
+            &fill_paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    let mut stroke_paint = Paint::default();
+    stroke_paint.set_color(with_alpha(color, 0.92));
+    stroke_paint.anti_alias = true;
+    if let Some(path) = line.finish() {
+        let stroke = Stroke {
+            width: 1.4,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        pm.stroke_path(&path, &stroke_paint, &stroke, Transform::identity(), None);
+    }
 }
 
-fn paint_column(pm: &mut Pixmap, x: u32, sample: (u64, u64), max: u64) {
-    let (up, down) = sample;
-    let h = pm.height() as f32;
-    let mid = h * 0.5;
-    let up_h = ((up as f64 / max as f64) * (mid as f64 - 2.0)).max(1.0) as f32;
-    let down_h = ((down as f64 / max as f64) * (mid as f64 - 2.0)).max(1.0) as f32;
+fn with_alpha(c: Color, a: f32) -> Color {
+    Color::from_rgba(c.red(), c.green(), c.blue(), a.clamp(0.0, 1.0)).unwrap_or(c)
+}
 
-    // ↑ upload：上半区，自中线向上
-    let up_y = (mid - up_h).max(0.0);
-    fill_rect(
-        pm,
-        x,
-        up_y as u32,
-        COL_W.saturating_sub(1).max(1),
-        up_h.ceil() as u32,
-        Color::from_rgba8(0x2f, 0x9e, 0x44, 0xff), // Argus-ish upload green
-    );
-    // ↓ download：下半区，自中线向下
-    fill_rect(
-        pm,
-        x,
-        mid as u32,
-        COL_W.saturating_sub(1).max(1),
-        down_h.ceil() as u32,
-        Color::from_rgba8(0x1c, 0x7e, 0xd6, 0xff), // download blue
-    );
-
-    // 中线
+fn paint_midline(pm: &mut Pixmap) {
+    let mid = pm.height() as f32 * 0.5;
     let mut paint = Paint::default();
     paint.set_color(Color::from_rgba8(0xc8, 0xc4, 0xbc, 0xff));
-    paint.anti_alias = false;
+    paint.anti_alias = true;
     let mut pb = PathBuilder::new();
     pb.move_to(0.0, mid);
     pb.line_to(pm.width() as f32, mid);
@@ -213,42 +250,10 @@ fn paint_column(pm: &mut Pixmap, x: u32, sample: (u64, u64), max: u64) {
     }
 }
 
-fn fill_rect(pm: &mut Pixmap, x: u32, y: u32, w: u32, h: u32, color: Color) {
-    if w == 0 || h == 0 {
-        return;
-    }
-    let pw = pm.width();
-    let ph = pm.height();
-    let x1 = (x + w).min(pw);
-    let y1 = (y + h).min(ph);
-    let x0 = x.min(pw);
-    let y0 = y.min(ph);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    let pixel = color.premultiply().to_color_u8();
-    let pixels = pm.pixels_mut();
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            pixels[(yy * pw + xx) as usize] = pixel;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use cvau_host::RateHistory;
-
-    #[test]
-    fn scale_compatible_table() {
-        assert!(!scale_compatible(0, 10));
-        assert!(!scale_compatible(10, 0));
-        assert!(scale_compatible(100, 100));
-        assert!(scale_compatible(100, 179));
-        assert!(!scale_compatible(100, 180));
-        assert!(!scale_compatible(100, 200));
-    }
 
     #[test]
     fn cache_rebuilds_only_on_new_sample() {
@@ -273,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn scroll_path_keeps_png() {
+    fn continuous_path_keeps_png() {
         let mut h = RateHistory::new();
         let mut c = SparklineCache::default();
         for i in 0..5u64 {
@@ -283,20 +288,26 @@ mod tests {
         assert!(c.png.is_some());
     }
 
-    /// 量程剧变（≥1.8×）强制全量重绘路径，仍产出 PNG。
+    /// 量程剧变仍产出 PNG（全量连续曲线重绘）。
     #[test]
     fn sparkline_full_redraw_on_scale_jump() {
-        let cols = (CHART_W / COL_W) as usize;
         let mut h = RateHistory::new();
         let mut c = SparklineCache::default();
-        for _ in 0..=cols {
+        for _ in 0..16 {
             h.push(100, 100);
             assert!(c.sync(&h));
         }
         let before = c.png.clone();
-        h.push(10_000, 10_000); // 100× jump → scale_compatible false
+        h.push(10_000, 10_000);
         assert!(c.sync(&h));
         assert!(c.png.as_ref().map(|p| p.len() > 32).unwrap_or(false));
         assert_ne!(c.png, before);
+    }
+
+    #[test]
+    fn lerp_unit() {
+        assert!((lerp(0.0, 10.0, 0.5) - 5.0).abs() < f32::EPSILON);
+        assert!((lerp(2.0, 4.0, 0.0) - 2.0).abs() < f32::EPSILON);
+        assert!((lerp(2.0, 4.0, 1.0) - 4.0).abs() < f32::EPSILON);
     }
 }

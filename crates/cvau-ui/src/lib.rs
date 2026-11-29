@@ -997,7 +997,7 @@ impl Desktop {
             )
     }
 
-    /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 位图（采样才重绘 / 可左移）。
+    /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 连续 polyline/area（采样才重绘）。
     fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
         let debug = self.snapshot.debug_overlay;
         let chart_img = self.sparkline.png.as_ref().map(|bytes| {
@@ -1032,7 +1032,7 @@ impl Desktop {
                     )
                     .when(debug, |el| {
                         el.child(div().text_xs().text_color(p.ink_3).child(format!(
-                            "seq={} · n={} · rate={} · tiny-skia · 帧不重绘",
+                            "seq={} · n={} · rate={} · ECG-lerp · 采样重绘",
                             self.sparkline.last_seq,
                             self.snapshot.rate_history.len(),
                             self.snapshot.rate_source.as_str()
