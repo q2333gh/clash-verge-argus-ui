@@ -53,9 +53,10 @@
 
 ## CI / Release / 截图
 
-- Workflow **`ci`**：Windows 上 fmt / clippy / check / test + **release build**  
+- **每次 land → CI**：Workflow **`ci`**（fmt / clippy / check / test + **release build**）  
 - Workflow **`release-draft`**：`v*` tag / `workflow_dispatch` → Windows exe + Release 草稿（备份）  
-- **Release 池（主路径）**：合 main 后 `.\scripts\publish-release.ps1` → 上传 → **本机 `dist\released\` 下载并启动**（禁止只报链接）  
+- **Release 池（主路径）**：合 main 后 `.\scripts\publish-release.ps1` → 上传 → **覆盖稳定路径并启动**（禁止只报链接）  
+- **稳定验收路径**：`X:\code\clash-verge-argus-ui\dist\cvau.exe`（`build` / `publish` / `launch-released` 覆盖；`launch-stable.ps1` 打开）  
 - 已有 Release：`.\scripts\launch-released.ps1`  
 - **截图历史**：[`docs/screenshot-history.md`](../docs/screenshot-history.md)  
 

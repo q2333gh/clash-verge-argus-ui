@@ -36,22 +36,25 @@ cd X:\code\clash-verge-argus-ui
 
 ### Release 池（合 main 后）
 
-功能合入 `main` 后另开并行 worker 打 Windows 包（**不阻塞** Profiles 等开发）。流程：**CI 绿 → `gh` 合 main → publish-release → 本机下载启动 → 截图历史**。
+功能合入 `main` 后另开并行 worker 打 Windows 包（**不阻塞** Profiles 等开发）。流程：**每次 land → CI → `gh` 合 main → publish-release → 覆盖稳定路径并启动 → 截图历史**。
+
+**稳定验收路径（固定打开，每次覆盖）**：`X:\code\clash-verge-argus-ui\dist\cvau.exe`
 
 ```powershell
-.\scripts\publish-release.ps1          # draft + 上传 + 下载到 dist\released\ + 启动
-.\scripts\launch-released.ps1 -Tag v0.1.7   # 对已有 Release：只下载并启动（Y9）
-# just publish-release
+.\scripts\publish-release.ps1          # draft + 上传 + 覆盖 dist\cvau.exe + 启动
+.\scripts\launch-released.ps1 -Tag v0.1.7   # 对已有 Release：下载并覆盖稳定路径
+.\scripts\launch-stable.ps1            # 只启动稳定路径（不下载）
+# just publish-release / just launch-stable
 ```
 
-**偏好**：发版后必须在本机 Y9 下载并启动 exe，**禁止只报下载链接**。召唤 / worktree：[`agentdocs/windows-release.md`](agentdocs/windows-release.md) · [`agentdocs/dev-loop.md`](agentdocs/dev-loop.md) §3.0。
+**偏好**：发版后必须覆盖稳定路径并启动，**禁止只报下载链接**。召唤 / worktree：[`agentdocs/windows-release.md`](agentdocs/windows-release.md) · [`agentdocs/dev-loop.md`](agentdocs/dev-loop.md) §3.0。
 
 ### 安装 / 运行 / 联 Mihomo
 
-本阶段**无安装器**：`dist\cvau.exe` 或 Release 附件直接运行。
+本阶段**无安装器**：稳定路径 `dist\cvau.exe` 或 Release 附件直接运行。
 
 1. 启动 Mihomo，开启 external-controller（常见 `http://127.0.0.1:9090`）。  
-2. 运行：`.\dist\cvau.exe`，或 `.\dist\cvau.exe --mihomo-url http://127.0.0.1:9090`（有 secret 再加 `--mihomo-secret`）。  
+2. 运行：`.\dist\cvau.exe`（或 `.\scripts\launch-stable.ps1`），或加 `--mihomo-url http://127.0.0.1:9090`（有 secret 再加 `--mihomo-secret`）。  
 3. 开发态等价：`.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`。  
 4. 默认数据源 `auto`：能连则真源，否则 `fallback-stub`。
 
@@ -63,9 +66,10 @@ cd X:\code\clash-verge-argus-ui
 |--|--|
 | Cargo | `[workspace.package] version`（当前 **0.1.0**） |
 | Tag | **`vX.Y.Z`**，与 workspace version 对齐（例 `v0.1.0`） |
-| 产物 | 本地 `dist\cvau.exe`；Release `cvau-vX.Y.Z-windows-x86_64.exe` |
-| 主路径 | 本机 **`publish-release.ps1`**（上传 + `dist\released\` 下载启动）；GHA `release-draft` 为 tag 备份 |
-| 本机副本 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe`（从 GH 下载后启动） |
+| **稳定路径** | **`X:\code\clash-verge-argus-ui\dist\cvau.exe`**（每次 build/release 覆盖） |
+| 产物 | Release 附件 `cvau-vX.Y.Z-windows-x86_64.exe` |
+| 主路径 | 本机 **`publish-release.ps1`**（上传 + 覆盖稳定路径 + 启动）；GHA `release-draft` 为 tag 备份 |
+| 版本归档 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` |
 
 ### Demo（M1–P3d）
 
