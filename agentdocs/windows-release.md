@@ -24,29 +24,43 @@
 | 何时 | 每次**功能**合入 `main` 后（纯 docs/chore 可跳过） |
 | 谁 | 本角色 / 同类 Release worker（Project 任务「Release 池」）；可与功能开发并行 |
 | 本机路径 | `X:\code\clash-verge-argus-ui`（脏工作树时用 **worktree** 从 `origin/main` 检出，勿扰并行分支） |
-| 一口令 | `.\scripts\publish-release.ps1` → draft + 上传 + **本机下载启动** |
+| 一口令 | `.\scripts\publish-release.ps1` → draft + 上传 + **覆盖稳定路径 + 启动** |
 | 正式发布 | `.\scripts\publish-release.ps1 -Publish` |
 | 指定 tag | `.\scripts\publish-release.ps1 -Tag v0.1.1` |
-| 仅下载启动 | `.\scripts\launch-released.ps1` / `-Tag v0.1.7`（已有 Release 时） |
+| 仅下载刷新 | `.\scripts\launch-released.ps1` / `-Tag v0.1.7`（已有 Release 时） |
+| 仅启动稳定 | `.\scripts\launch-stable.ps1` |
 | 重试 | 脚本内 build / `gh release` / download 默认最多 3 次 |
 | 日志 | `agentdocs/release-logs/publish-*.log`（见该目录 README） |
 | 截图 | 发版后更新 [`docs/screenshot-history.md`](../docs/screenshot-history.md)（见 [`dev-loop.md`](dev-loop.md) §3.0.1） |
 
-### 发版后本机下载 + 启动（必做）
-
-**偏好**：GH Release 完成后，必须在 **Y9 本机**把 Windows exe 下载到本地并 **启动**，**禁止只回报下载链接**。
+### 稳定验收路径（用户固定打开）
 
 | 项 | 约定 |
 |----|------|
-| 落盘 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` |
-| 自动 | `publish-release.ps1` 上传成功后默认 `gh release download` + `Start-Process` |
-| 跳过启动 | 仅自动化/无 GUI 时加 `-SkipLaunch`（汇报须说明未启动） |
+| **路径** | **`X:\code\clash-verge-argus-ui\dist\cvau.exe`** |
+| 谁写 | `build-release.ps1` / `publish-release.ps1` / `launch-released.ps1` — **每次覆盖** |
+| 谁开 | 用户 / `launch-stable.ps1` — 始终打开同一路径，勿追版本号文件名 |
+| 归档 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe`（版本副本，可选对照） |
+
+### 发版后本机下载 + 覆盖稳定路径 + 启动（必做）
+
+**偏好**：GH Release 完成后，必须在 **Y9 本机**下载 exe、**覆盖**稳定路径并 **启动**，**禁止只回报下载链接**。
+
+| 项 | 约定 |
+|----|------|
+| 稳定路径 | `dist\cvau.exe`（≡ 上表绝对路径） |
+| 版本归档 | `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` |
+| 自动 | `publish-release.ps1`：download → **Copy-Item 覆盖 `dist\cvau.exe`** → `Start-Process` 稳定路径 |
+| 跳过启动 | 仅自动化/无 GUI 时加 `-SkipLaunch`（仍刷新稳定路径；汇报须说明未启动） |
 | 对已有 Release | `.\scripts\launch-released.ps1 -Tag v0.1.7` |
-| 验收 | 进程已起；回报 **本地路径** + Release URL（链接只作辅证） |
+| 验收 | 进程已起；回报 **稳定路径** + Release URL（链接只作辅证） |
 
 ```powershell
-# 对当前/已有 draft 立刻下载并启动（Y9）
+# 对当前/已有 draft 立刻下载、覆盖稳定路径并启动（Y9）
 .\scripts\launch-released.ps1 -Tag v0.1.7
+# 之后用户可反复：
+.\scripts\launch-stable.ps1
+# 或直接打开 X:\code\clash-verge-argus-ui\dist\cvau.exe
 ```
 
 ### 如何召唤本 agent
@@ -81,16 +95,16 @@ cd X:\code\clash-verge-argus-ui
 just publish-release
 ```
 
-流程：`build-release.ps1` → 命名 `dist\cvau-vX.Y.Z-windows-x86_64.exe` → `gh release create/upload`（默认 draft）→ **`gh release download` → `dist\released\` → 启动**。
+流程：`build-release.ps1` → 命名 `dist\cvau-vX.Y.Z-windows-x86_64.exe` → `gh release create/upload`（默认 draft）→ **`gh release download` → `dist\released\` 归档 → 覆盖 `dist\cvau.exe` → 启动稳定路径**。
 
 产物路径：
 
 | 路径 | 说明 |
 |------|------|
 | `target\release\cvau.exe` | cargo 原始输出 |
-| `dist\cvau.exe` | `build-release.ps1` 拷贝（`/dist/` 已 gitignore） |
+| **`dist\cvau.exe`** | **稳定验收路径**（每次 build/release **覆盖**；用户固定打开） |
 | `dist\cvau-vX.Y.Z-windows-x86_64.exe` | 上传用命名产物 |
-| `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` | **从 GH 下载的本机验收副本**（启动用） |
+| `dist\released\cvau-vX.Y.Z-windows-x86_64.exe` | 从 GH 下载的版本归档 |
 | `agentdocs/release-logs/publish-*.log` | 本机发布日志 |
 
 ## 安装 / 运行 / 联 Mihomo
@@ -124,7 +138,7 @@ PR / `main` 的 **`ci`**：fmt / clippy / check / test + **windows release build
 - [ ] workspace version 与拟打 tag 一致（或已 patch bump）  
 - [ ] 从 **main tip** 构建（worktree OK）  
 - [ ] `.\scripts\publish-release.ps1` 成功；日志在 `agentdocs/release-logs/`  
-- [ ] **本机已下载并启动** `dist\released\cvau-…exe`（或已跑 `launch-released.ps1`）；**未只报链接**  
-- [ ] Release URL / tag / **本地路径** / 产物名已回报协调者  
+- [ ] **本机已覆盖并启动** 稳定路径 `dist\cvau.exe`（或已跑 `launch-released.ps1` / `launch-stable.ps1`）；**未只报链接**  
+- [ ] Release URL / tag / **稳定路径** / 产物名已回报协调者  
 - [ ] 截图历史已更新（功能/UI 时）  
 - [ ] 未改动并行功能分支工作树  

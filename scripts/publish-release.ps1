@@ -1,11 +1,12 @@
 ﻿# Windows Release 池：build-release → 命名 exe → gh draft Release + 上传
-# → 再从 GitHub 下载到本机 Y9 dist\released\ 并启动（勿只报下载链接）
+# → 再从 GitHub 下载到 dist\released\，并 **覆盖稳定验收路径** dist\cvau.exe 后启动
+# 稳定路径（用户固定打开）：X:\code\clash-verge-argus-ui\dist\cvau.exe
 # 用法：
 #   .\scripts\publish-release.ps1                 # 读 Cargo workspace version → vX.Y.Z draft
 #   .\scripts\publish-release.ps1 -Tag v0.1.1     # 指定 tag
 #   .\scripts\publish-release.ps1 -Publish        # 正式（非 draft）
 #   .\scripts\publish-release.ps1 -SkipBuild      # 复用已有 dist\cvau.exe
-#   .\scripts\publish-release.ps1 -SkipLaunch     # 上传后不下载/不启动
+#   .\scripts\publish-release.ps1 -SkipLaunch     # 上传后不下载/不启动（仍保留 build 写出的稳定路径）
 # 失败可重试；日志写入 agentdocs\release-logs\
 param(
     [string]$Tag = "",
@@ -133,26 +134,33 @@ $url = "https://github.com/q2333gh/clash-verge-argus-ui/releases/tag/$Tag"
 Write-ReleaseLog "OK — $url" $LogFile
 Write-ReleaseLog "asset=$assetName log=$LogFile" $LogFile
 
-# 必做（除非 -SkipLaunch）：从 GH 下载到本机 Y9 并启动，禁止只报链接
+# 必做（除非 -SkipLaunch）：从 GH 下载 → 覆盖稳定路径 dist\cvau.exe → 启动稳定路径
+# 稳定路径：用户每次打开同一文件验收（每次发版覆盖，勿改路径）
 $releasedDir = Join-Path $distDir "released"
 $localReleased = Join-Path $releasedDir $assetName
+$stableExe = $plainExe
 if (-not $SkipLaunch) {
-    Invoke-WithRetry -Label "gh download + launch $Tag" -LogFile $LogFile -Retries $MaxRetries -Action {
+    Invoke-WithRetry -Label "gh download + stable overwrite + launch $Tag" -LogFile $LogFile -Retries $MaxRetries -Action {
         New-Item -ItemType Directory -Force -Path $releasedDir | Out-Null
         Write-ReleaseLog "download $assetName → $releasedDir" $LogFile
         gh release download $Tag -p $assetName -D $releasedDir --clobber
         if ($LASTEXITCODE -ne 0) { throw "gh release download failed exit=$LASTEXITCODE" }
         if (-not (Test-Path $localReleased)) { throw "missing downloaded $localReleased" }
         $dlLen = (Get-Item $localReleased).Length
-        Write-ReleaseLog "downloaded $localReleased ($dlLen bytes) — launching" $LogFile
-        Start-Process -FilePath $localReleased
+        Copy-Item -Force $localReleased $stableExe
+        $stLen = (Get-Item $stableExe).Length
+        Write-ReleaseLog "stable overwrite $stableExe ($stLen bytes from $dlLen) — launching stable" $LogFile
+        Start-Process -FilePath $stableExe
     }
 } else {
-    Write-ReleaseLog "SkipLaunch — not downloading/starting" $LogFile
+    # 未下载时仍保证稳定路径 = 本轮 staged 产物
+    Copy-Item -Force $namedExe $stableExe
+    Write-ReleaseLog "SkipLaunch — stable path refreshed from staged: $stableExe" $LogFile
 }
 
 Write-Host ""
 Write-Host "Release: $url" -ForegroundColor Green
 Write-Host "Asset:   $assetName"
-Write-Host "Local:   $localReleased"
+Write-Host "Stable:  $stableExe" -ForegroundColor Green
+Write-Host "Archive: $localReleased"
 Write-Host "Log:     $LogFile"

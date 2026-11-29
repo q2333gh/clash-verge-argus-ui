@@ -28,10 +28,16 @@ cargo --version
 | 跑 GPUI 窗 | `.\scripts\run-stub.ps1` 或 `just run` |
 | 无窗冒烟 | `.\scripts\run-stub.ps1 -Headless` 或 `cargo run -p cvau-shell -- --headless` |
 | 接真 Mihomo | `.\scripts\run-stub.ps1 -MihomoUrl http://127.0.0.1:9090`（见 [`p1-realtime-data.md`](p1-realtime-data.md)） |
-| release 打包 | `.\scripts\build-release.ps1` 或 `just release` → `dist\cvau.exe` |
-| **Release 池发布** | `.\scripts\publish-release.ps1` 或 `just publish-release` → draft + 上传 exe |
+| release 打包 | `.\scripts\build-release.ps1` 或 `just release` → **覆盖** `dist\cvau.exe` |
+| **Release 池发布** | `.\scripts\publish-release.ps1` 或 `just publish-release` → draft + 上传 + **覆盖稳定路径并启动** |
+| 仅下载刷新 | `.\scripts\launch-released.ps1`（`-Tag vX.Y.Z`）→ 覆盖 `dist\cvau.exe` |
+| 打开稳定 exe | `.\scripts\launch-stable.ps1` 或直接打开下方稳定路径 |
 | 仅 clippy | `just clippy` / `cargo clippy --workspace --all-targets -- -D warnings` |
 | 仅 test | `just test` / `cargo test --workspace` |
+
+**稳定验收路径（用户固定打开，每次 build/release 覆盖）**：
+
+`X:\code\clash-verge-argus-ui\dist\cvau.exe`
 
 **合并前必须**：`.\scripts\check.ps1` 全绿。
 
@@ -43,9 +49,9 @@ cargo --version
 | `.github/workflows/release-draft.yml` | **release-draft** | tag `v*` / `workflow_dispatch` | `windows-latest` | `build-release.ps1` → 上传 `cvau-<tag>-windows-x86_64.exe` + Release **草稿**（备份） |
 
 版本 / 安装 / 联 Mihomo / **Release 池** / **本机下载启动**：见 [`windows-release.md`](windows-release.md)。  
-Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **`gh pr merge`** → **功能合 main 后跑 Release 池 + 截图历史**（可另开 worker）。
+Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **`gh pr merge`** → **每次合 main 后必跑 CI/CD（已由 push 触发）+ Release 池 + 截图历史**（可另开 worker）。
 
-## 3. 迭代循环（计划 → 实现 → 检查 → 合入 main → Release → 截图）
+## 3. 迭代循环（计划 → 实现 → 检查 → 合入 main → CI/CD + Release → 截图）
 
 每一切片严格按序：
 
@@ -55,9 +61,11 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **`gh
 ② 实现     只改本切片；不整仓抄 Argus；依赖/目录约定见 crate LAYOUT
 ③ 检查     .\scripts\check.ps1（失败则修到绿）
 ④ 集成     commit → 本机 gh PR / 自动合入 main → 等 CI ci（含 release build）通过
-⑤ Release  功能合 main 后 → **Release 池**（上传 + 本机下载启动）
+⑤ Release  功能合 main 后 → **Release 池**（上传 + 覆盖稳定路径 + 启动）
 ⑥ 截图     新版本 → docs/screenshots/vX.Y.Z.png + latest.png → 更新 screenshot-history.md
 ```
+
+**合入锁**：每次 land → `main` 的 **ci**（fmt/clippy/check/test + windows release build）自动跑；功能合入后**必须**再跑 **Release 池**（GH draft/tag 上传），并覆盖稳定本地 exe。
 
 ### 3.0 Release 池（合 main 后必跑）
 
@@ -68,13 +76,15 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **`gh
 | 命令 | `.\scripts\publish-release.ps1`（默认 **draft**；正式加 `-Publish`） |
 | just | `just publish-release` |
 | 产物 | `cvau-vX.Y.Z-windows-x86_64.exe` 上传到 GitHub Release |
-| **本机验收（必做）** | 脚本自动 `gh release download` → `dist\released\` → **Start-Process 启动**；**禁止只报下载链接** |
-| 仅下载启动 | `.\scripts\launch-released.ps1`（`-Tag vX.Y.Z`） |
+| **稳定路径（必覆盖）** | `X:\code\clash-verge-argus-ui\dist\cvau.exe` — 用户固定打开此文件验收 |
+| **本机验收（必做）** | `gh release download` → `dist\released\` 归档 → **覆盖** `dist\cvau.exe` → **Start-Process 稳定路径**；**禁止只报下载链接** |
+| 仅下载刷新 | `.\scripts\launch-released.ps1`（`-Tag vX.Y.Z`） |
+| 仅启动稳定 | `.\scripts\launch-stable.ps1` |
 | 日志 | `agentdocs/release-logs/publish-*.log` |
 | 并行 | 用 **worktree** 从 `origin/main` 打包；**勿**打断 Profiles 等脏分支 |
 | 召唤 | Project 对协调者：「跑 Release 池」或指派任务 **Release 池** / 本类 worker |
 
-细节与召唤话术：[`windows-release.md`](windows-release.md) § Release 池。纯文档/chore 合入可跳过。
+细节与召唤话术：[`windows-release.md`](windows-release.md) § Release 池。纯文档/chore 合入可跳过 Release；CI 仍随 push 跑。
 
 ### 3.0.1 截图历史（合 main / 发版后）
 
@@ -139,9 +149,11 @@ vendor/         # （gitignore）可选：Argus vendored GPUI，不默认提交�
 docs/           # 用户可读计划
 agentdocs/      # agent 执行与分析原稿
 scripts/        # PowerShell 门禁 / 跑壳 / build-release / publish-release
-dist/           # （gitignore）release 拷贝 cvau.exe
+dist/           # （gitignore）稳定验收 cvau.exe + 命名产物 + released/ 归档
 agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 ```
+
+**稳定 exe**：`dist/cvau.exe` ≡ `X:\code\clash-verge-argus-ui\dist\cvau.exe`（build / publish / launch-released 均覆盖）。
 
 - **禁止**把 `clash-verge-rev` 整仓打进本仓。  
 - **禁止**未评估许可/维护成本就 vendoring 整份 Argus。  
@@ -168,7 +180,7 @@ agentdocs/release-logs/  # 本机发布日志（*.log gitignore）
 - [ ] 文档若触及决策，与 D1–D5 一致  
 - [ ] 已 commit；已用本机 `gh` 直推或 **`gh pr merge`** 合入 **main**（非 Cursor ManagePullRequest）；CI **ci**（含 build）已触发或已绿  
 - [ ] **功能合 main 后**：已触发 **Release 池**（或已另开 Release worker）；见 [`windows-release.md`](windows-release.md)  
-- [ ] **Release 后**：已在本机 Y9 `dist\released\` 下载并 **启动** exe（`publish-release.ps1` 默认做；或 `launch-released.ps1`）— **勿只报链接**  
+- [ ] **Release 后**：已覆盖稳定路径 `dist\cvau.exe` 并 **启动**（`publish-release.ps1` 默认做；或 `launch-released.ps1` / `launch-stable.ps1`）— **勿只报链接**  
 - [ ] **截图历史**：已更新 `docs/screenshots/` + [`docs/screenshot-history.md`](../docs/screenshot-history.md)（功能/UI 变更时）
 
 ## 7. 交叉链接
