@@ -6,6 +6,7 @@
 pub mod assets;
 pub mod charts;
 pub mod i18n;
+pub mod motion;
 pub mod nav;
 mod profiles_page;
 pub mod regions;
@@ -14,9 +15,8 @@ pub mod tables;
 pub mod theme;
 pub mod tray;
 
-use std::time::Duration;
-
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
@@ -1935,13 +1935,18 @@ pub fn run_gpui_app(host: Host) {
 }
 
 fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
-    // 曲线帧：Host 仍按 UI_TICK 采样；中间帧 sparkline.advance 做 EMA，避免尖 V 跳变。
+    // Host 按 UI_TICK 采样；每帧用真实 Δt 做 Δt-EMA + 连续 scroll（含 Host tick 帧）。
     const FRAME: Duration = Duration::from_millis(50);
     cx.spawn(async move |cx| {
         let mut since_host = Duration::ZERO;
+        let mut last = Instant::now();
         loop {
             Timer::after(FRAME).await;
-            since_host = since_host.saturating_add(FRAME);
+            let now = Instant::now();
+            let dt = now.saturating_duration_since(last);
+            last = now;
+            since_host = since_host.saturating_add(dt);
+            let dt_ms = dt.as_secs_f64() * 1000.0;
             let ok = window
                 .update(cx, |desktop, win, cx| {
                     desktop.poll_tray_events(win, cx);
@@ -1953,7 +1958,9 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                         since_host -= UI_TICK;
                         desktop.apply_host_tick();
                         dirty = true;
-                    } else if desktop.sparkline.advance() {
+                    }
+                    // Host tick 与中间帧共用同一 advance_dt 律（不再互斥跳过 ease）。
+                    if desktop.sparkline.advance_dt(dt_ms) {
                         dirty = true;
                     }
                     if dirty {
