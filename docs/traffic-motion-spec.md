@@ -1,6 +1,6 @@
 # Traffic motion timing SPEC
 
-> Status: **SPEC ONLY** — do not change curve / sparkline / stub-wave code until a follow-up task accepts this doc.  
+> Status: **IMPLEMENTED** (v0.1.14) — continuous scroll + Δt-EMA landed in `cvau-ui` motion/charts.  
 > Symptom: curves look right, but motion feels uneven（一快一慢）.  
 > Asia/Taipei · 2026-11-29 · tip reference `8841ce5` / v0.1.13 stack (#33–#36)
 
@@ -165,12 +165,12 @@ Shape (monotone + pixel-AA) can look “right” while **timing** still fails ev
 
 ## 7. Decision checklist (fill in implement turn)
 
-- [ ] Sample interval: **500 ms** / **1000 ms**
-- [ ] Continuous scroll: **yes** (required for even speed)
-- [ ] Lag: Argus **2 × interval + 250 ms** / custom _____
-- [ ] EMA τ: _____ ms (Δt-normalized)
-- [ ] Stub ω: keep / scale with interval
-- [ ] Shared constants module path: _____
+- [x] Sample interval: **500 ms** (Option A)
+- [x] Continuous scroll: **yes** (required for even speed)
+- [x] Lag: Argus **2 × interval + 250 ms** (= 1250 ms @ 500 ms)
+- [x] EMA τ: **200 ms** half-life, Δt-normalized (`alpha = 1 - e^(-Δt/τ)`, τ = half-life / ln(2))
+- [x] Stub ω: **keep** 0.55 / 0.37
+- [x] Shared constants module path: `crates/cvau-ui/src/motion.rs`
 
 ---
 

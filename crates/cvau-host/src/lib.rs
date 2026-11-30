@@ -1510,11 +1510,15 @@ fn maybe_auto_refresh_profiles(g: &mut HostInner) {
     }
 }
 
+/// Stub wave ω (rad/s of elapsed arg). Keep in lockstep with `cvau_ui::motion`.
+pub const STUB_OMEGA_UP: f64 = 0.55;
+pub const STUB_OMEGA_DOWN: f64 = 0.37;
+
 fn tick_stub(g: &mut HostInner) -> TickOutcome {
     let elapsed = g.started.elapsed().as_secs_f64();
     // 光滑慢波 ECG（忌 |sin| 尖谷）；低频 → 每瓣更多采样点
-    let wave = (elapsed * 0.55).sin().mul_add(0.5, 0.5);
-    let wave2 = (elapsed * 0.37 + 0.8).cos().mul_add(0.5, 0.5);
+    let wave = (elapsed * STUB_OMEGA_UP).sin().mul_add(0.5, 0.5);
+    let wave2 = (elapsed * STUB_OMEGA_DOWN + 0.8).cos().mul_add(0.5, 0.5);
 
     let up_rate = (12_000.0 + wave * 180_000.0) as u64;
     let down_rate = (40_000.0 + wave2 * 520_000.0) as u64;
@@ -2145,6 +2149,35 @@ mod tests {
         assert_eq!(STUB_TICK, UI_TICK);
         assert_eq!(LIVE_TICK, UI_TICK);
         assert_eq!(TRAFFIC_FRESH, Duration::from_millis(2500));
+    }
+
+    /// SPEC §5.4: `/traffic` 突发只反映在最新 rate；每个 Host tick 仅一次 history push。
+    #[test]
+    fn traffic_burst_bins_to_single_history_push_per_tick() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let before = host.snapshot().rate_history.sample_seq;
+        // Simulate a burst of rate updates between ticks (stream jitter).
+        {
+            let mut g = host.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.snapshot.up_rate = 11;
+            g.snapshot.down_rate = 22;
+            g.snapshot.up_rate = 33;
+            g.snapshot.down_rate = 44;
+            g.snapshot.up_rate = 55;
+            g.snapshot.down_rate = 66;
+            // No push yet — seq unchanged.
+            assert_eq!(g.snapshot.rate_history.sample_seq, before);
+            push_rate_sample(&mut g);
+        }
+        let mid = host.snapshot().rate_history.sample_seq;
+        assert_eq!(mid, before.wrapping_add(1));
+        let (up, down) = host.snapshot().rate_history.iter().last().expect("sample");
+        assert_eq!((up, down), (55, 66));
+        // Second tick → one more push only.
+        host.tick();
+        assert_eq!(host.snapshot().rate_history.sample_seq, mid.wrapping_add(1));
+        assert_eq!(STUB_OMEGA_UP, 0.55);
+        assert_eq!(STUB_OMEGA_DOWN, 0.37);
     }
 
     #[test]
