@@ -9,9 +9,7 @@
 use cvau_host::RateHistory;
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::motion::{
-    advance_scroll_phase, display_lag_ms, ema_alpha, scroll_velocity_px_per_ms, SAMPLE_INTERVAL_MS,
-};
+use crate::motion::{advance_scroll_phase, display_lag_ms, ema_alpha, SAMPLE_INTERVAL_MS};
 
 /// 位图宽高（逻辑像素）。
 pub const CHART_W: u32 = 240;
@@ -326,6 +324,7 @@ impl SparklineCache {
 
 /// Argus taskbar_draw::sparkline: per-pixel distance-field AA (fill + stroke).
 /// Curve Y from monotone sample across columns — fractional scroll phase only.
+#[allow(clippy::too_many_arguments)]
 fn paint_band(
     pm: &mut Pixmap,
     values: &[f32],
@@ -452,7 +451,7 @@ fn paint_midline(pm: &mut Pixmap) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::motion::{ema_alpha, STUB_OMEGA_DOWN, STUB_OMEGA_UP};
+    use crate::motion::{ema_alpha, scroll_velocity_px_per_ms, STUB_OMEGA_DOWN, STUB_OMEGA_UP};
     use cvau_host::RateHistory;
 
     #[test]
