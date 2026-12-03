@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.16 — Proxy providers strip（#43）
+
+基线：`9914e44` · 2026-12-03 · Home（light）· stub · Asia/Taipei
+
+![v0.1.16 Home light](screenshots/v0.1.16.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+Proxies 页：Mihomo `GET/PUT /providers/proxies` 条带（HTTP/File 可刷新 · Compatible 跳过）。非 Verge enhance 内核。
+
 ## v0.1.15 — Proxies delay-test cancel（#41）
 
 基线：`ce2c038` · 2026-12-03 · Home（light）· stub · Asia/Taipei
