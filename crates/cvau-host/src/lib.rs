@@ -282,6 +282,8 @@ pub struct DelayTestProgress {
     pub done: u32,
     pub total: u32,
     pub message: String,
+    /// 用户请求取消（跑完/中止后仍可能短暂为 true，直到下次 start 清零）。
+    pub cancel_requested: bool,
 }
 
 impl DelayTestProgress {
@@ -535,6 +537,8 @@ struct HostInner {
     delay_progress: Arc<Mutex<DelayTestProgress>>,
     /// 测速是否在跑（防重入）。
     delay_running: Arc<AtomicBool>,
+    /// 测速取消请求（组间 / 叶 chunk 间轮询）。
+    delay_cancel: Arc<AtomicBool>,
     /// Profiles 上次自动刷新时刻。
     last_profile_auto_refresh: Instant,
 }
@@ -662,6 +666,7 @@ impl Host {
                 mode_refresh_countdown: 0,
                 delay_progress: Arc::new(Mutex::new(DelayTestProgress::default())),
                 delay_running: Arc::new(AtomicBool::new(false)),
+                delay_cancel: Arc::new(AtomicBool::new(false)),
                 last_profile_auto_refresh: now,
             })),
         }
@@ -1014,10 +1019,25 @@ impl Host {
         g.delay_running.load(Ordering::SeqCst)
     }
 
+    /// 请求取消进行中的测速（组间 / 叶 chunk 间生效；在飞 HTTP 仍可能跑完）。
+    /// 未在跑时为 no-op。
+    pub fn cancel_proxies_delay_test(&self) {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.delay_running.load(Ordering::SeqCst) {
+            return;
+        }
+        g.delay_cancel.store(true, Ordering::SeqCst);
+        let progress = Arc::clone(&g.delay_progress);
+        drop(g);
+        let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
+        p.cancel_requested = true;
+        p.message = "取消中…".into();
+    }
+
     /// 启动测速（后台线程；进度见 [`Self::delay_test_progress`]）。
     /// stub 立即同步完成。已在跑则返回 Err。
     pub fn start_proxies_delay_test(&self) -> Result<(), String> {
-        let (stub, client, groups, names, progress, running, host) = {
+        let (stub, client, groups, names, progress, running, cancel, host) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.delay_running.load(Ordering::SeqCst) {
                 return Err("测速进行中".into());
@@ -1037,6 +1057,7 @@ impl Host {
                 names,
                 Arc::clone(&g.delay_progress),
                 Arc::clone(&g.delay_running),
+                Arc::clone(&g.delay_cancel),
                 self.clone(),
             )
         };
@@ -1047,6 +1068,7 @@ impl Host {
 
         let client = client.ok_or_else(|| "no mihomo client".to_string())?;
         let total = (groups.len() + names.len().min(DELAY_TEST_LEAF_CAP)) as u32;
+        cancel.store(false, Ordering::SeqCst);
         running.store(true, Ordering::SeqCst);
         {
             let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
@@ -1055,15 +1077,24 @@ impl Host {
                 done: 0,
                 total,
                 message: format!("并行≤{DELAY_TEST_PARALLEL}"),
+                cancel_requested: false,
             };
         }
 
         thread::Builder::new()
             .name("cvau-delay".into())
             .spawn(move || {
-                let result = run_delay_test(client, groups, names, &progress, DELAY_TEST_PARALLEL);
+                let result = run_delay_test(
+                    client,
+                    groups,
+                    names,
+                    &progress,
+                    &cancel,
+                    DELAY_TEST_PARALLEL,
+                );
                 apply_delay_results(&host, result);
                 running.store(false, Ordering::SeqCst);
+                cancel.store(false, Ordering::SeqCst);
             })
             .map_err(|e| format!("spawn delay: {e}"))?;
         Ok(())
@@ -1094,6 +1125,11 @@ impl Host {
             Arc::clone(&g.delay_progress)
         };
         let total = (groups.len() + names.len().min(DELAY_TEST_LEAF_CAP)) as u32;
+        let cancel = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.delay_cancel.store(false, Ordering::SeqCst);
+            Arc::clone(&g.delay_cancel)
+        };
         {
             let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
             *p = DelayTestProgress {
@@ -1101,9 +1137,17 @@ impl Host {
                 done: 0,
                 total,
                 message: "sync".into(),
+                cancel_requested: false,
             };
         }
-        let result = run_delay_test(client, groups, names, &progress, DELAY_TEST_PARALLEL);
+        let result = run_delay_test(
+            client,
+            groups,
+            names,
+            &progress,
+            &cancel,
+            DELAY_TEST_PARALLEL,
+        );
         apply_delay_results(self, result);
         let p = self.delay_test_progress();
         if p.message.contains("写入") && !p.message.contains("0 ·") {
@@ -1136,6 +1180,7 @@ impl Host {
                 done: n,
                 total: n,
                 message: msg.clone(),
+                cancel_requested: false,
             };
         }
         Ok(msg)
@@ -1348,6 +1393,7 @@ struct DelayTestResult {
     group_fail: u32,
     leaf_ok: u32,
     leaf_fail: u32,
+    cancelled: bool,
 }
 
 fn set_delay_progress(
@@ -1359,11 +1405,16 @@ fn set_delay_progress(
     }
 }
 
+fn delay_cancel_requested(cancel: &AtomicBool) -> bool {
+    cancel.load(Ordering::SeqCst)
+}
+
 fn run_delay_test(
     client: MihomoClient,
     groups: Vec<String>,
     names: Vec<String>,
     progress: &Mutex<DelayTestProgress>,
+    cancel: &AtomicBool,
     parallel: usize,
 ) -> DelayTestResult {
     const TIMEOUT_MS: u32 = 5_000;
@@ -1372,8 +1423,13 @@ fn run_delay_test(
     let mut group_ok = 0u32;
     let mut group_fail = 0u32;
     let mut done = 0u32;
+    let mut cancelled = false;
 
     for group in &groups {
+        if delay_cancel_requested(cancel) {
+            cancelled = true;
+            break;
+        }
         set_delay_progress(progress, |p| {
             p.message = format!("group {group}");
         });
@@ -1398,44 +1454,62 @@ fn run_delay_test(
         });
     }
 
-    let missing: Vec<String> = names
-        .into_iter()
-        .filter(|n| !delay_map.contains_key(n))
-        .take(DELAY_TEST_LEAF_CAP)
-        .collect();
     let mut leaf_ok = 0u32;
     let mut leaf_fail = 0u32;
     let parallel = parallel.max(1);
 
-    for chunk in missing.chunks(parallel) {
-        let mut handles = Vec::with_capacity(chunk.len());
-        for name in chunk {
-            let client = client.clone();
-            let name = name.clone();
-            handles.push(thread::spawn(move || {
-                let r = client.test_proxy_delay(&name, test_url, TIMEOUT_MS);
-                (name, r)
-            }));
-        }
-        for h in handles {
-            match h.join() {
-                Ok((name, Ok(d))) => {
-                    delay_map.insert(name, d);
-                    leaf_ok += 1;
-                }
-                Ok((_, Err(_))) => {
-                    leaf_fail += 1;
-                }
-                Err(_) => {
-                    leaf_fail += 1;
-                }
+    if !cancelled {
+        let missing: Vec<String> = names
+            .into_iter()
+            .filter(|n| !delay_map.contains_key(n))
+            .take(DELAY_TEST_LEAF_CAP)
+            .collect();
+
+        for chunk in missing.chunks(parallel) {
+            if delay_cancel_requested(cancel) {
+                cancelled = true;
+                break;
             }
-            done += 1;
-            set_delay_progress(progress, |p| {
-                p.done = done;
-                p.message = format!("leaf parallel≤{parallel}");
-            });
+            let mut handles = Vec::with_capacity(chunk.len());
+            for name in chunk {
+                let client = client.clone();
+                let name = name.clone();
+                handles.push(thread::spawn(move || {
+                    let r = client.test_proxy_delay(&name, test_url, TIMEOUT_MS);
+                    (name, r)
+                }));
+            }
+            for h in handles {
+                match h.join() {
+                    Ok((name, Ok(d))) => {
+                        delay_map.insert(name, d);
+                        leaf_ok += 1;
+                    }
+                    Ok((_, Err(_))) => {
+                        leaf_fail += 1;
+                    }
+                    Err(_) => {
+                        leaf_fail += 1;
+                    }
+                }
+                done += 1;
+                set_delay_progress(progress, |p| {
+                    p.done = done;
+                    p.message = if delay_cancel_requested(cancel) {
+                        "取消中…".into()
+                    } else {
+                        format!("leaf parallel≤{parallel}")
+                    };
+                });
+            }
         }
+    }
+
+    if cancelled {
+        set_delay_progress(progress, |p| {
+            p.cancel_requested = true;
+            p.message = "取消中…".into();
+        });
     }
 
     DelayTestResult {
@@ -1444,6 +1518,7 @@ fn run_delay_test(
         group_fail,
         leaf_ok,
         leaf_fail,
+        cancelled,
     }
 }
 
@@ -1458,15 +1533,21 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
             }
         }
         g.proxy_refresh_countdown = 0;
+        let verb = if result.cancelled {
+            "测速已取消"
+        } else {
+            "测速完成"
+        };
         let msg = format!(
-            "测速完成 · 写入 {applied} · group ok/fail={}/{} · leaf ok/fail={}/{} · 并行≤{}",
+            "{verb} · 写入 {applied} · group ok/fail={}/{} · leaf ok/fail={}/{} · 并行≤{}",
             result.group_ok,
             result.group_fail,
             result.leaf_ok,
             result.leaf_fail,
             DELAY_TEST_PARALLEL
         );
-        let ok = applied > 0;
+        // 取消是用户意图，不当错误；无结果的完成仍标失败色。
+        let ok = result.cancelled || applied > 0;
         g.set_notice(ok, msg.clone());
         (Arc::clone(&g.delay_progress), msg, applied)
     };
@@ -1475,9 +1556,10 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
         let total = p.total.max(p.done).max(applied);
         *p = DelayTestProgress {
             running: false,
-            done: total,
+            done: p.done.max(applied),
             total,
             message: msg,
+            cancel_requested: result.cancelled,
         };
     }
 }
@@ -2039,6 +2121,46 @@ mod tests {
         let msg = host.test_proxies_delay().unwrap();
         assert!(msg.contains("stub"));
         assert!(host.snapshot().proxies.iter().all(|p| p.delay_ms.is_some()));
+    }
+
+    /// 未在跑时取消为 no-op；进度无 cancel_requested。
+    #[test]
+    fn cancel_delay_when_idle_is_noop() {
+        let host = Host::with_config(HostConfig::stub_only());
+        assert!(!host.delay_test_running());
+        host.cancel_proxies_delay_test();
+        let p = host.delay_test_progress();
+        assert!(!p.running);
+        assert!(!p.cancel_requested);
+    }
+
+    /// 取消语义：cancelled 文案 + notice 不当错误。
+    #[test]
+    fn apply_delay_results_cancelled_notice() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut map = HashMap::new();
+        if let Some(name) = host.snapshot().proxies.first().map(|r| r.name.clone()) {
+            map.insert(name, 42u32);
+        }
+        apply_delay_results(
+            &host,
+            DelayTestResult {
+                delay_map: map,
+                group_ok: 0,
+                group_fail: 0,
+                leaf_ok: 1,
+                leaf_fail: 0,
+                cancelled: true,
+            },
+        );
+        let p = host.delay_test_progress();
+        assert!(!p.running);
+        assert!(p.cancel_requested);
+        assert!(p.message.contains("测速已取消"));
+        let snap = host.snapshot();
+        let notice = snap.last_action.expect("notice");
+        assert!(notice.ok);
+        assert!(notice.message.contains("测速已取消"));
     }
 
     /// 回归：ProxyMode 全表 roundtrip（parse ∘ as_api / as_str）。

@@ -144,6 +144,19 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Page, "delay");
     }
 
+    /// 取消进行中的测速（组间 / 叶 chunk 间生效）。
+    pub fn cancel_proxies_delay(&mut self) {
+        self.host.cancel_proxies_delay_test();
+        let p = self.host.delay_test_progress();
+        self.status = if p.cancel_requested {
+            "取消测速…".into()
+        } else {
+            p.label().into()
+        };
+        self.status_error = false;
+        self.regions.invalidate(RegionKind::Page, "delay-cancel");
+    }
+
     fn poll_delay_progress(&mut self) {
         let p = self.host.delay_test_progress();
         if p.running {
@@ -1104,13 +1117,20 @@ impl Desktop {
                             )))
                             .child({
                                 let delay = self.host.delay_test_progress();
-                                let label = if delay.running {
-                                    format!("测速 {}/{}", delay.done, delay.total.max(1))
+                                let running = delay.running;
+                                let label = if running {
+                                    if delay.cancel_requested {
+                                        format!("取消中 {}/{}", delay.done, delay.total.max(1))
+                                    } else {
+                                        format!("取消 {}/{}", delay.done, delay.total.max(1))
+                                    }
                                 } else {
                                     "测速".into()
                                 };
-                                toolbar_btn("btn-proxy-delay", label, p, cx, |this, _cx| {
-                                    if !this.host.delay_test_running() {
+                                toolbar_btn("btn-proxy-delay", label, p, cx, move |this, _cx| {
+                                    if this.host.delay_test_running() {
+                                        this.cancel_proxies_delay();
+                                    } else {
                                         this.test_proxies_delay();
                                     }
                                 })
@@ -1123,11 +1143,15 @@ impl Desktop {
                     .text_xs()
                     .text_color(if delay.running { p.accent } else { p.ink_3 })
                     .child(if delay.running {
-                        delay.label()
+                        if delay.cancel_requested {
+                            format!("{} · 点取消后组间停止", delay.label())
+                        } else {
+                            format!("{} · 再点可取消", delay.label())
+                        }
                     } else if self.snapshot.debug_overlay {
                         "点击行选节点 · 测速后台并行（≤6）· GET /group|proxies/.../delay".into()
                     } else {
-                        "点击行选择节点 · 工具栏可测速".into()
+                        "点击行选择节点 · 工具栏测速，进行中可取消".into()
                     })
             })
             .child(proxy_header(p))
