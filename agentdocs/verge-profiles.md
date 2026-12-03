@@ -71,7 +71,7 @@ cd X:\code\clash-verge-argus-ui
 | Verge enhance 内核 / 商店 | ❌（订阅合并管线仍不做） |
 | Mihomo proxy providers UI | ✅ 见 [`providers-proxies.md`](providers-proxies.md) |
 | TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md)；无 Service Mode |
-| 安装器 / 首次引导 | ❌ |
+| 安装器 / 首次引导 | ✅ 最小路径 — [`installer-first-run.md`](installer-first-run.md) |
 | 测速取消 UX | ✅ v0.1.15 |
 | 全页 i18n / 暗色精修 | ❌ |
 | 无障碍全面核验 | ❌ |

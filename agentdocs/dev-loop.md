@@ -138,7 +138,8 @@ Agent 改完代码后：本地 `check.ps1` → push → 等 **ci** 绿 → **`gh
 17. **P3i（已落地）**：TUN 提权 helper · 管理员/wintun 探测 · UAC 重启 · Settings 开关联动 · 失败可恢复 — [`p3i-tun-helper.md`](p3i-tun-helper.md)  
 18. **测速取消（已落地）**：Proxies 工具栏进行中可取消 · 部分 delay 写入 — 见 [`p3g-curve-delay-refresh.md`](p3g-curve-delay-refresh.md)  
 19. **Proxy providers（已落地）**：`GET/PUT /providers/proxies` · Proxies 条带刷新 — [`providers-proxies.md`](providers-proxies.md)  
-20. 下一步：全页 i18n / 暗色精修 · Service Mode（可选）· Verge enhance 内核（可选）· rule providers · 安装器/首次引导 · 虚拟表性能护栏
+20. **首次引导 / 本机安装（已落地）**：欢迎层 · LOCALAPPDATA bin · 快捷方式 — [`installer-first-run.md`](installer-first-run.md)  
+21. 下一步：全页 i18n / 暗色精修 · Service Mode（可选）· Verge enhance 内核（可选）· rule providers · NSIS 正式安装器（可选）· 虚拟表性能护栏
 
 ## 4. Crate / 目录约定（勿乱扩）
 

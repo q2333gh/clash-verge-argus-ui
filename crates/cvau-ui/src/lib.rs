@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
-    open_settings_in_editor, DataSourceKind, Host, ProfileRow, ProxyMode, TickOutcome, UiSnapshot,
-    UI_TICK,
+    open_settings_in_editor, should_show_first_run, DataSourceKind, Host, ProfileRow, ProxyMode,
+    TickOutcome, UiSnapshot, UI_TICK,
 };
 use gpui::{
     div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context, Image, ImageFormat,
@@ -61,6 +61,8 @@ pub struct Desktop {
     pub tray: TrayState,
     /// 本地 Profiles 列表（非 Mihomo API）。
     pub profiles: Vec<ProfileRow>,
+    /// 首次引导欢迎层（portable / 本机安装助手）。
+    pub show_first_run: bool,
     /// 上一拍测速是否在跑（用于检测完成边沿）。
     delay_was_running: bool,
 }
@@ -74,6 +76,7 @@ impl Desktop {
         let mut sparkline = SparklineCache::default();
         sparkline.sync_ex(&snapshot.rate_history, true);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
+        let show_first_run = should_show_first_run();
         Self {
             page: Page::Home,
             theme,
@@ -86,10 +89,15 @@ impl Desktop {
             log_table: VirtualTableState::default(),
             rule_table: VirtualTableState::default(),
             sparkline,
-            status: "ready".into(),
+            status: if show_first_run {
+                "首次引导".into()
+            } else {
+                "ready".into()
+            },
             status_error: false,
             tray: TrayState::new(),
             profiles,
+            show_first_run,
             delay_was_running: false,
         }
     }
@@ -155,6 +163,148 @@ impl Desktop {
         };
         self.status_error = false;
         self.regions.invalidate(RegionKind::Page, "delay-cancel");
+    }
+
+    /// 关闭首次引导并落盘。
+    pub fn dismiss_first_run(&mut self) {
+        match cvau_host::mark_first_run_completed() {
+            Ok(path) => {
+                self.show_first_run = false;
+                self.status_error = false;
+                self.status = format!("首次引导完成 · {}", path.display()).into();
+            }
+            Err(e) => {
+                self.status_error = true;
+                self.status = format!("无法保存首次引导状态: {e}").into();
+            }
+        }
+        self.regions.invalidate(RegionKind::Page, "first-run");
+    }
+
+    /// 复制 exe 到 LOCALAPPDATA\\bin 并创建桌面/开始菜单快捷方式。
+    pub fn install_local_shortcuts(&mut self) {
+        match cvau_host::install_local_bundle() {
+            Ok(msg) => {
+                self.status = msg.into();
+                self.status_error = false;
+            }
+            Err(e) => {
+                self.status = format!("本机安装失败: {e}").into();
+                self.status_error = true;
+            }
+        }
+        self.regions.invalidate(RegionKind::Page, "install-local");
+    }
+
+    pub fn create_desktop_shortcut_only(&mut self) {
+        match cvau_host::create_desktop_shortcut() {
+            Ok(p) => {
+                self.status = format!("已创建桌面快捷方式 · {}", p.display()).into();
+                self.status_error = false;
+            }
+            Err(e) => {
+                self.status = format!("桌面快捷方式失败: {e}").into();
+                self.status_error = true;
+            }
+        }
+    }
+
+    pub fn reopen_first_run(&mut self) {
+        self.show_first_run = true;
+        self.status = "首次引导".into();
+        self.status_error = false;
+        self.regions
+            .invalidate(RegionKind::Page, "first-run-reopen");
+    }
+
+    fn render_first_run_overlay(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg_dir = cvau_host::config_dir().display().to_string();
+        let bin_dir = cvau_host::install_bin_dir().display().to_string();
+        div()
+            .id("first-run-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.window_bg)
+            .child(
+                div()
+                    .w(px(440.))
+                    .max_w(relative(0.92))
+                    .p_5()
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer_strong)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("Clash Verge × Argus UI"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.ink_2)
+                            .child("欢迎。这是便携版首次引导：可选用本机安装（复制到 LOCALAPPDATA 并创建快捷方式），或直接继续使用。"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child(format!("配置目录 · {cfg_dir}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child(format!("本机 bin · {bin_dir}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child("联 Mihomo：Settings 填写 URL/secret，或启动参数 --mihomo-url"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(toolbar_btn(
+                                "btn-first-install",
+                                "本机安装 + 快捷方式",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.install_local_shortcuts();
+                                },
+                            ))
+                            .child(toolbar_btn(
+                                "btn-first-desktop",
+                                "仅桌面快捷方式",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.create_desktop_shortcut_only();
+                                },
+                            ))
+                            .child(toolbar_btn(
+                                "btn-first-continue",
+                                "继续",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.dismiss_first_run();
+                                },
+                            )),
+                    ),
+            )
     }
 
     /// 刷新单个 Mihomo 代理集合（`PUT /providers/proxies/{name}`）。
@@ -427,9 +577,11 @@ impl Render for Desktop {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
         let page = self.page;
+        let show_first_run = self.show_first_run;
 
         div()
             .id("cvau-root")
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -457,6 +609,9 @@ impl Render for Desktop {
                     ),
             )
             .child(self.render_status(p))
+            .when(show_first_run, |el| {
+                el.child(self.render_first_run_overlay(p, cx))
+            })
     }
 }
 

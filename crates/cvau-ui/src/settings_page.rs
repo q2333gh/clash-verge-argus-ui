@@ -180,6 +180,53 @@ impl Desktop {
                             )),
                     ),
             )
+            // —— 安装 / 首次 ——
+            .child(
+                settings_section(p)
+                    .child(section_title("安装 / 首次", p))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child(format!(
+                                "便携版可一键复制到 {} 并创建快捷方式（非 NSIS）。",
+                                cvau_host::install_bin_dir().display()
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(action_btn(
+                                "btn-install-local",
+                                "本机安装 + 快捷方式",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.install_local_shortcuts();
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-desktop-shortcut",
+                                "仅桌面快捷方式",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.create_desktop_shortcut_only();
+                                },
+                            ))
+                            .child(action_btn(
+                                "btn-reopen-first-run",
+                                "再次显示欢迎",
+                                p,
+                                cx,
+                                |this, _cx| {
+                                    this.reopen_first_run();
+                                },
+                            )),
+                    ),
+            )
             // —— 外观 ——
             .child(
                 settings_section(p)

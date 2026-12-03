@@ -49,6 +49,9 @@ pub struct AppSettings {
     /// 当前启用的 profile 文件名（`profiles/` 下相对名）；无则 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_profile: Option<String>,
+    /// 首次引导是否已完成（欢迎层 / 本机安装助手）。
+    #[serde(default)]
+    pub first_run_completed: bool,
 }
 
 fn default_theme() -> String {
@@ -80,6 +83,7 @@ impl Default for AppSettings {
             system_proxy: false,
             profile_auto_refresh_secs: 0,
             active_profile: None,
+            first_run_completed: false,
         }
     }
 }
@@ -176,8 +180,13 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
         Ok(raw) => {
             // PowerShell Set-Content -Encoding UTF8 常带 BOM；剥掉再解析。
             let raw = raw.trim_start_matches('\u{feff}');
+            // 旧版 settings.json 无此字段 → 视为已完成，避免升级弹欢迎。
+            let legacy_has_no_first_run = !raw.contains("first_run_completed");
             match serde_json::from_str::<AppSettings>(raw) {
                 Ok(mut s) => {
+                    if legacy_has_no_first_run {
+                        s.first_run_completed = true;
+                    }
                     s.normalize();
                     s
                 }
@@ -186,6 +195,22 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
         }
         Err(_) => AppSettings::default(),
     }
+}
+
+/// 无 settings 文件，或 `first_run_completed == false` 时显示首次引导。
+pub fn should_show_first_run() -> bool {
+    let path = settings_path();
+    if !path.exists() {
+        return true;
+    }
+    !load_settings_from(&path).first_run_completed
+}
+
+/// 标记首次引导完成并落盘（保留其它字段）。
+pub fn mark_first_run_completed() -> std::io::Result<PathBuf> {
+    let mut s = load_settings();
+    s.first_run_completed = true;
+    save_settings(&s)
 }
 
 /// 原子性较差的整文件写入（P2 壳足够）；先写临时文件再 rename。
@@ -329,7 +354,23 @@ mod tests {
         let s = load_settings_from(&path);
         assert_eq!(s.theme, "dark");
         assert_eq!(s.active_profile.as_deref(), Some("a.yaml"));
+        // 旧文件无 first_run_completed → 视为已完成
+        assert!(s.first_run_completed);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn explicit_first_run_false_preserved() {
+        let path = temp_settings_path();
+        fs::write(&path, r#"{"theme":"light","first_run_completed":false}"#).unwrap();
+        let s = load_settings_from(&path);
+        assert!(!s.first_run_completed);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn default_first_run_not_completed() {
+        assert!(!AppSettings::default().first_run_completed);
     }
 
     #[test]
