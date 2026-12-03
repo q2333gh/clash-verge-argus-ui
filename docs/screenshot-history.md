@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.17 — First-run welcome + local install（#45）
+
+基线：`a6268f6` · 2026-12-03 · Home（light）· Asia/Taipei
+
+![v0.1.17 Home light](screenshots/v0.1.17.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+首次欢迎层 + LOCALAPPDATA 本机安装 / 桌面·开始菜单快捷方式；`scripts/install-local.ps1`。非 NSIS。
+
 ## v0.1.16 — Proxy providers strip（#43）
 
 基线：`9914e44` · 2026-12-03 · Home（light）· stub · Asia/Taipei
