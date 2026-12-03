@@ -6,7 +6,10 @@
 //! - 路径：Argus **monotone cubic** + 像素距离场 AA（形状语言不变）
 //! - 位图在 eased / phase 实质变化时重建
 
+use std::sync::Arc;
+
 use cvau_host::RateHistory;
+use gpui::{Image, ImageFormat};
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::motion::{advance_scroll_phase, display_lag_ms, ema_alpha, SAMPLE_INTERVAL_MS};
@@ -109,12 +112,19 @@ fn sample_monotone(ys: &[f32], u: f32) -> f32 {
 }
 
 /// 缓存：目标序列 + 缓动显示序列 + 连续 scroll phase。
+///
+/// GPUI 以 `Image` 字节 hash 做全局解码缓存；动画每帧新 PNG 若不
+/// [`drain_stale_images`] + `Image::remove_asset` 会无界涨到数 GB。
 #[derive(Debug, Default)]
 pub struct SparklineCache {
     pub last_seq: u64,
     pub up: String,
     pub down: String,
     pub png: Option<Vec<u8>>,
+    /// 当前帧可复用的 GPUI 图（render 禁止再 `Image::from_bytes`）。
+    image: Option<Arc<Image>>,
+    /// 被替换下来的旧图，交给 UI ticker `remove_asset`。
+    stale_images: Vec<Arc<Image>>,
     pixmap: Option<Pixmap>,
     target_up: Vec<f32>,
     target_down: Vec<f32>,
@@ -133,6 +143,9 @@ impl Clone for SparklineCache {
             up: self.up.clone(),
             down: self.down.clone(),
             png: self.png.clone(),
+            image: self.image.clone(),
+            // 不复制 stale：clone 是快照用途，避免双路径重复 remove_asset。
+            stale_images: Vec::new(),
             pixmap: self.pixmap.as_ref().and_then(|p| {
                 let mut n = Pixmap::new(p.width(), p.height())?;
                 n.data_mut().copy_from_slice(p.data());
@@ -152,6 +165,21 @@ impl SparklineCache {
     /// Current scroll phase in sample units (for tests / diagnostics).
     pub fn scroll_phase(&self) -> f64 {
         self.scroll_phase
+    }
+
+    /// 当前可绘制的 GPUI 图（同一 `Arc` 跨帧复用）。
+    pub fn gpui_image(&self) -> Option<Arc<Image>> {
+        self.image.clone()
+    }
+
+    /// 取出待驱逐的旧 `Image`（须在有 `App` 时逐个 `remove_asset`）。
+    pub fn drain_stale_images(&mut self) -> Vec<Arc<Image>> {
+        std::mem::take(&mut self.stale_images)
+    }
+
+    /// 测试 / 诊断：当前缓存的图 id（字节 hash）。
+    pub fn gpui_image_id(&self) -> Option<u64> {
+        self.image.as_ref().map(|img| img.id())
     }
 
     fn rates_from(history: &RateHistory) -> (Vec<f32>, Vec<f32>) {
@@ -274,6 +302,22 @@ impl SparklineCache {
     fn rebuild_png(&mut self) {
         self.full_redraw();
         self.png = self.pixmap.as_ref().and_then(|pm| pm.encode_png().ok());
+        let new_image = self
+            .png
+            .as_ref()
+            .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone())));
+        match (self.image.take(), new_image) {
+            (Some(old), Some(new)) if old.id() == new.id() => {
+                // 同字节 → 同 cache key：保留原 Arc，不进 GPUI 新槽。
+                self.image = Some(old);
+            }
+            (old, new) => {
+                if let Some(old) = old {
+                    self.stale_images.push(old);
+                }
+                self.image = new;
+            }
+        }
     }
 
     fn ensure_pixmap(&mut self) -> &mut Pixmap {
@@ -673,5 +717,37 @@ mod tests {
             "phase should consume 1.0 on sample, got {}",
             c.scroll_phase()
         );
+    }
+
+    /// 不变量：多次重建后 cache 仅持有 1 份当前 Image；旧图进入 stale 待 remove_asset。
+    #[test]
+    fn sparkline_image_arc_single_live_slot() {
+        let mut h = RateHistory::new();
+        let mut c = SparklineCache::default();
+        for i in 0..40u64 {
+            h.push(100 + i * 17, 200 + i * 13);
+            c.sync_ex(&h, true);
+            // 动画帧也会重建
+            let _ = c.advance_dt(50.0);
+        }
+        assert!(c.gpui_image().is_some());
+        assert!(c.png.is_some());
+        let stale = c.drain_stale_images();
+        assert!(
+            !stale.is_empty(),
+            "expected replaced frames in stale, got {}",
+            stale.len()
+        );
+        // 再 drain 应为空；live 槽仍恰好一份
+        assert!(c.drain_stale_images().is_empty());
+        assert_eq!(c.gpui_image().iter().count(), 1);
+        let id = c.gpui_image_id().expect("image id");
+        // 同内容重建不应再堆 stale
+        let png = c.png.clone();
+        c.rebuild_png();
+        if c.png == png {
+            assert!(c.drain_stale_images().is_empty());
+            assert_eq!(c.gpui_image_id(), Some(id));
+        }
     }
 }

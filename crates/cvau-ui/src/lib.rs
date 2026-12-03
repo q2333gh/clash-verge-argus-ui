@@ -15,7 +15,6 @@ pub mod tables;
 pub mod theme;
 pub mod tray;
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use assets::Assets;
@@ -25,9 +24,9 @@ use cvau_host::{
     TickOutcome, UiSnapshot, UI_TICK,
 };
 use gpui::{
-    div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context, Image, ImageFormat,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
-    Window, WindowBounds, WindowHandle, WindowOptions,
+    div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds,
+    WindowHandle, WindowOptions,
 };
 use i18n::{t, Locale, LocalePref};
 use nav::Page;
@@ -1186,10 +1185,10 @@ impl Desktop {
     }
 
     /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 连续 polyline/area（采样才重绘）。
+    /// 使用 `SparklineCache::gpui_image` 复用 Arc，禁止每帧 `Image::from_bytes`（GPUI 全局解码缓存泄漏）。
     fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
         let debug = self.snapshot.debug_overlay;
-        let chart_img = self.sparkline.png.as_ref().map(|bytes| {
-            let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
+        let chart_img = self.sparkline.gpui_image().map(|image| {
             img(image)
                 .w(px(CHART_W as f32))
                 .h(px(CHART_H as f32))
@@ -2238,6 +2237,10 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                     // Host tick 与中间帧共用同一 advance_dt 律（不再互斥跳过 ease）。
                     if desktop.sparkline.advance_dt(dt_ms) {
                         dirty = true;
+                    }
+                    // 驱逐被替换的 sparkline Image，避免 GPUI 按字节 hash 无限堆积解码纹理。
+                    for stale in desktop.sparkline.drain_stale_images() {
+                        stale.remove_asset(cx);
                     }
                     if dirty {
                         cx.notify();

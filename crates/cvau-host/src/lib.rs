@@ -152,6 +152,12 @@ pub struct RuleRow {
 /// Home 迷你曲线：采样点环形缓冲（仅采样时钟推进，帧不重算 path）。
 pub const RATE_HISTORY_CAP: usize = 60;
 
+/// `/connections` 快照行硬上限（防核心瞬时海量连接撑爆 UI 列表）。
+pub const CONNECTIONS_CAP: usize = 512;
+
+/// 日志快照行硬上限（与 `logs::CAP` / stub drain 对齐）。
+pub const LOGS_CAP: usize = 500;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RateHistory {
     samples: VecDeque<(u64, u64)>,
@@ -499,9 +505,10 @@ fn stub_rules(n: usize) -> Vec<RuleRow> {
 }
 
 fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
-    payload
+    let mut rows: Vec<ConnectionRow> = payload
         .connections
         .iter()
+        .take(CONNECTIONS_CAP)
         .map(|c| {
             let dest_host = if !c.metadata.host.is_empty() {
                 c.metadata.host.clone()
@@ -554,7 +561,10 @@ fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
                 download: c.download,
             }
         })
-        .collect()
+        .collect();
+    debug_assert!(rows.len() <= CONNECTIONS_CAP);
+    rows.truncate(CONNECTIONS_CAP);
+    rows
 }
 
 /// 宿主：持有快照；P1 支持 Mihomo REST / stub / auto-fallback。
@@ -1758,8 +1768,8 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
             level: if t % 6 == 0 { "warning" } else { "info" }.into(),
             message: format!("stub tick #{t} heartbeat"),
         });
-        if g.snapshot.logs.len() > 200 {
-            let drain = g.snapshot.logs.len() - 200;
+        if g.snapshot.logs.len() > LOGS_CAP {
+            let drain = g.snapshot.logs.len() - LOGS_CAP;
             g.snapshot.logs.drain(0..drain);
         }
         logs_changed = true;
@@ -2259,6 +2269,46 @@ mod tests {
         }
         assert_eq!(h.len(), RATE_HISTORY_CAP);
         assert_eq!(h.sample_seq, (RATE_HISTORY_CAP + 10) as u64);
+    }
+
+    #[test]
+    fn connections_map_respects_cap() {
+        let mut payload = mihomo::ConnectionsPayload {
+            download_total: 0,
+            upload_total: 0,
+            connections: Vec::new(),
+        };
+        for i in 0..(CONNECTIONS_CAP + 80) {
+            payload.connections.push(mihomo::ConnectionPayload {
+                id: format!("c{i}"),
+                metadata: mihomo::ConnectionMeta {
+                    host: format!("h{i}.example"),
+                    destination_port: "443".into(),
+                    ..Default::default()
+                },
+                upload: 0,
+                download: 0,
+                chains: vec!["Proxy".into()],
+                rule: "MATCH".into(),
+                rule_payload: String::new(),
+            });
+        }
+        let rows = map_connections(&payload);
+        assert_eq!(rows.len(), CONNECTIONS_CAP);
+        assert_eq!(rows[0].id, "c0");
+        assert_eq!(
+            rows[CONNECTIONS_CAP - 1].id,
+            format!("c{}", CONNECTIONS_CAP - 1)
+        );
+    }
+
+    #[test]
+    fn stub_logs_respect_logs_cap() {
+        let host = Host::with_config(HostConfig::stub_only());
+        for _ in 0..(LOGS_CAP * 2) {
+            host.tick();
+        }
+        assert!(host.snapshot().logs.len() <= LOGS_CAP);
     }
 
     #[test]
