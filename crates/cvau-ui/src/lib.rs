@@ -157,6 +157,26 @@ impl Desktop {
         self.regions.invalidate(RegionKind::Page, "delay-cancel");
     }
 
+    /// 刷新单个 Mihomo 代理集合（`PUT /providers/proxies/{name}`）。
+    pub fn refresh_proxy_provider(&mut self, name: &str) {
+        match self.host.refresh_proxy_provider(name) {
+            Ok(msg) => {
+                self.snapshot = self.host.snapshot();
+                self.status = msg.into();
+                self.status_error = false;
+            }
+            Err(e) => {
+                self.snapshot = self.host.snapshot();
+                self.status = e.into();
+                self.status_error = true;
+            }
+        }
+        self.regions
+            .invalidate(RegionKind::Page, "provider-refresh");
+        self.regions
+            .invalidate(RegionKind::TableBody, "provider-refresh");
+    }
+
     fn poll_delay_progress(&mut self) {
         let p = self.host.delay_test_progress();
         if p.running {
@@ -1077,6 +1097,82 @@ impl Desktop {
             )
     }
 
+    fn render_providers_strip(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let providers = &self.snapshot.providers;
+        if providers.is_empty() {
+            return div()
+                .text_xs()
+                .text_color(p.ink_3)
+                .child("Providers · 无集合（stub/核心未返回）")
+                .into_any_element();
+        }
+        let n = providers.len();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_1()
+            .border_color(p.stroke)
+            .rounded(px(radius::CARD))
+            .bg(p.layer)
+            .px_2()
+            .py_1()
+            .child(div().text_xs().text_color(p.ink_3).child(format!(
+                "Providers · {n} · HTTP/File 可刷新 · Compatible 跳过"
+            )))
+            .children(providers.iter().take(6).map(|row| {
+                let name = row.name.clone();
+                let vehicle = row.vehicle_type.clone();
+                let count = row.proxy_count;
+                let traffic = row.traffic_label.clone().unwrap_or_default();
+                let refreshable = row.refreshable;
+                let meta = if traffic.is_empty() {
+                    format!("{vehicle} · {count} 节点")
+                } else {
+                    format!("{vehicle} · {count} 节点 · {traffic}")
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(p.ink)
+                                    .child(name.clone()),
+                            )
+                            .child(div().text_xs().text_color(p.ink_3).child(meta)),
+                    )
+                    .child(if refreshable {
+                        toolbar_btn(
+                            format!("btn-provider-refresh-{name}"),
+                            "刷新",
+                            p,
+                            cx,
+                            move |this, _cx| {
+                                this.refresh_proxy_provider(&name);
+                            },
+                        )
+                        .into_any_element()
+                    } else {
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child("—")
+                            .into_any_element()
+                    })
+            }))
+            .into_any_element()
+    }
+
     fn render_proxies(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.snapshot.proxies.len();
         let window = self.proxy_table.window(total);
@@ -1154,6 +1250,7 @@ impl Desktop {
                         "点击行选择节点 · 工具栏测速，进行中可取消".into()
                     })
             })
+            .child(self.render_providers_strip(p, cx))
             .child(proxy_header(p))
             .child(
                 div()

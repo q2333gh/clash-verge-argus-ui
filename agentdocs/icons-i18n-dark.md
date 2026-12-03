@@ -44,4 +44,5 @@ cd X:\code\clash-verge-argus-ui
 | TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md) |
 | 安装器 / 首次引导 | ❌ |
 | 测速取消 UX | ✅ 组间/叶 chunk 取消 · 工具栏切换（v0.1.15） |
+| Proxy providers UI | ✅ Mihomo 集合列表/刷新（v0.1.16）— 非 enhance 内核 |
 | 无障碍全面核验 | ❌ |

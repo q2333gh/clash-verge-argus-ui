@@ -85,7 +85,10 @@ impl RegionLedger {
         {
             self.invalidate(RegionKind::TableBody, "row_values");
         }
-        if outcome.proxy_structure_changed || outcome.connections_structure_changed {
+        if outcome.proxy_structure_changed
+            || outcome.connections_structure_changed
+            || outcome.providers_changed
+        {
             self.invalidate(RegionKind::Page, "row_structure");
         }
     }
@@ -114,6 +117,7 @@ mod tests {
             logs_changed: false,
             rules_changed: false,
             mode_changed: false,
+            providers_changed: false,
         });
         assert!(ledger.count(RegionKind::Vitals) >= 1);
         assert!(ledger.count(RegionKind::TableBody) >= 1);
@@ -133,6 +137,7 @@ mod tests {
             logs_changed: false,
             rules_changed: false,
             mode_changed: false,
+            providers_changed: false,
         });
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert!(ledger.count(RegionKind::Page) >= 1);
@@ -151,6 +156,7 @@ mod tests {
             logs_changed: true,
             rules_changed: true,
             mode_changed: false,
+            providers_changed: false,
         });
         assert!(ledger.count(RegionKind::TableBody) >= 1);
         assert_eq!(ledger.count(RegionKind::Vitals), 0);
@@ -169,6 +175,7 @@ mod tests {
             logs_changed: false,
             rules_changed: false,
             mode_changed: true,
+            providers_changed: false,
         });
         assert!(ledger.count(RegionKind::Toolbar) >= 1);
         assert_eq!(ledger.count(RegionKind::Navigation), 0);
