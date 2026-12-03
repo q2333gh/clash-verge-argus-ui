@@ -9,6 +9,7 @@
 |----|------|------|
 | Home 流量曲线 | ✅ | `tiny-skia` 位图 + 采样缓冲；新采样优先左移缓存列，量程剧变则全量重绘；块字符 sparkline 保留 |
 | Proxies 测速进度 | ✅ | 后台线程；按钮/底栏显示 `done/total`；完成后写回 Delay 列 |
+| 测速取消 | ✅ | 进行中工具栏切「取消」；组间 / 叶 chunk 间停；部分 delay 仍写入 |
 | 并行上限 | ✅ | 叶节点 `DELAY_TEST_PARALLEL=6` · 最多 `DELAY_TEST_LEAF_CAP=48` |
 | Profiles 定时刷新 | ✅ | `settings.json` → `profile_auto_refresh_secs`（0/3600/21600/86400）；Host tick 到期更新有 URL 的订阅 |
 | 浅色截图 | ✅ | `docs/screenshots/latest.png`（Y9 本机 stub 窗） |
@@ -33,8 +34,9 @@
 ## 测速约定
 
 - UI：`Host::start_proxies_delay_test`（非阻塞）
+- 取消：`Host::cancel_proxies_delay_test`（组间 / 叶 chunk 间；在飞 HTTP 可能仍完成）
 - 同步路径：`test_proxies_delay`（stub / headless / 测试）
-- 进度：`DelayTestProgress { running, done, total, message }`
+- 进度：`DelayTestProgress { running, done, total, message, cancel_requested }`
 
 ## 门禁
 

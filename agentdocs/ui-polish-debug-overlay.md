@@ -25,7 +25,7 @@
 | Verge 级 Profiles | ✅ CRUD/热加载已落地 — 见 [`verge-profiles.md`](verge-profiles.md)；enhance / provider 商店仍无 |
 | TUN 提权 helper | ✅ 最小路径已落地 — 见 [`p3i-tun-helper.md`](p3i-tun-helper.md)；仍无 Service Mode |
 | 安装器体验 | release 脚本有，安装向导/首次引导未做 |
-| 测速 UX | 有进度；无线程池可视化 / 取消按钮 |
+| 测速 UX | 有进度 + **取消**（v0.1.15）；无线程池可视化 |
 | 无障碍全面核验 | 未做 |
 
 ## Demo
