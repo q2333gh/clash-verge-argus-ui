@@ -324,6 +324,7 @@ impl HostConfig {
             system_proxy: self.system_proxy,
             profile_auto_refresh_secs: self.profile_auto_refresh_secs,
             active_profile: existing.active_profile,
+            first_run_completed: existing.first_run_completed,
         }
     }
 }
@@ -388,6 +389,7 @@ mod tests {
             system_proxy: false,
             profile_auto_refresh_secs: 0,
             active_profile: None,
+            first_run_completed: true,
         };
         let args = vec![
             "cvau".into(),

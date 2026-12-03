@@ -109,7 +109,14 @@ just publish-release
 
 ## 安装 / 运行 / 联 Mihomo
 
-本阶段**无安装器**：下载或本地打出的 exe 即用。
+本阶段**无正式安装器（NSIS 等）**：下载或本地打出的 exe 即用。可选最小本机安装：
+
+```powershell
+.\scripts\install-local.ps1                 # 复制到 LOCALAPPDATA\...\bin + 快捷方式
+.\scripts\install-local.ps1 -ExePath .\dist\cvau.exe
+```
+
+应用内：首次欢迎层 / Settings → **安装 / 首次** — 见 [`installer-first-run.md`](installer-first-run.md)。
 
 1. **准备 Mihomo**（Clash Meta）：开启 external-controller，常见 `127.0.0.1:9090`；若有 secret 记下。  
 2. **运行**：

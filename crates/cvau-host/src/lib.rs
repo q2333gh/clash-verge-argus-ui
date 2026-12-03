@@ -6,6 +6,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod config;
+mod install;
 mod logs;
 mod mihomo;
 mod profiles;
@@ -19,6 +20,10 @@ mod tun_helper;
 mod util;
 
 pub use config::{ActiveSource, ConfigLayer, DataSourceKind, HostConfig};
+pub use install::{
+    copy_current_exe_to_install_dir, create_desktop_shortcut, create_start_menu_shortcut,
+    install_bin_dir, install_local_bundle, installed_exe_path, SHORTCUT_NAME,
+};
 pub(crate) use logs::LogsFeed;
 pub use mihomo::MihomoClient;
 pub use profiles::{
@@ -28,8 +33,8 @@ pub use profiles::{
     ProfileAddResult, ProfileKind, ProfileRow, ProfileUpdateResult, SubscriptionUserInfo,
 };
 pub use settings::{
-    config_dir, load_settings, open_config_directory, open_settings_in_editor, save_settings,
-    settings_path, AppSettings,
+    config_dir, load_settings, mark_first_run_completed, open_config_directory,
+    open_settings_in_editor, save_settings, settings_path, should_show_first_run, AppSettings,
 };
 pub use sys_theme::system_prefers_dark;
 #[cfg(windows)]

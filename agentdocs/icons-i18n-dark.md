@@ -42,7 +42,7 @@ cd X:\code\clash-verge-argus-ui
 | Dark 快速校对 | ✅ 本轮（不破布局 / token 对比）；未做产品级暗色视觉精修 |
 | Verge 级 Profiles | ✅ 见 [`verge-profiles.md`](verge-profiles.md) |
 | TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md) |
-| 安装器 / 首次引导 | ❌ |
+| 安装器 / 首次引导 | ✅ 最小欢迎+本机安装（v0.1.17）— 非 NSIS；见 [`installer-first-run.md`](installer-first-run.md) |
 | 测速取消 UX | ✅ 组间/叶 chunk 取消 · 工具栏切换（v0.1.15） |
 | Proxy providers UI | ✅ Mihomo 集合列表/刷新（v0.1.16）— 非 enhance 内核 |
 | 无障碍全面核验 | ❌ |
