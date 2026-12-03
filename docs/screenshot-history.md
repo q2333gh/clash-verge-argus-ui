@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.15 — Proxies delay-test cancel（#41）
+
+基线：`ce2c038` · 2026-12-03 · Home（light）· stub · Asia/Taipei
+
+![v0.1.15 Home light](screenshots/v0.1.15.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+Proxies：测速进行中工具栏切「取消」；组间 / 叶 chunk 间停；部分 delay 仍写入。
+
 ## v0.1.13 — Argus pixel-AA ECG（#33–#36）
 
 基线：`8841ce5` · 2026-11-29 · Home（light）· fallback-stub
