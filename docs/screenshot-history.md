@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.19 — Memory leak fix（sparkline GPUI image/atlas）（#47–#48）
+
+基线：`fff3a4f` · 2026-12-03 · Home（light）· stub · Asia/Taipei
+
+![v0.1.19 Home light](screenshots/v0.1.19.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+修复 Home 流量曲线每帧 `Image::from_bytes` + 未 `drop_image` 导致的 GPUI 解码/atlas 无界增长（用户报告 ~3.5GB）。复用 `Arc<Image>`、驱逐 stale、connections/logs 硬上限。
+
 ## v0.1.17 — First-run welcome + local install（#45）
 
 基线：`a6268f6` · 2026-12-03 · Home（light）· Asia/Taipei
