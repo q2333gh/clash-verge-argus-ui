@@ -11,6 +11,7 @@
 | **[windows-release.md](windows-release.md)** | Windows 打包 / **Release 池**：`publish-release.ps1` · 召唤话术 · tag `v*` · 安装运行 |
 | **[release-logs/](release-logs/)** | 本机 `publish-release` 日志目录（`*.log` 不入库） |
 | **[verge-profiles.md](verge-profiles.md)** | Verge 级 Profiles：远程订阅 / 导入 / 启用热加载 / 删除 · userinfo · **已完成 vs 仍缺** |
+| **[providers-proxies.md](providers-proxies.md)** | Mihomo 代理集合：`GET/PUT /providers/proxies` · Proxies 条带 · Compatible 跳过 |
 | **[icons-i18n-dark.md](icons-i18n-dark.md)** | 侧栏真图标 SVG · zh-CN/en i18n · Dark 快速校对 · **已完成 vs 仍缺** |
 | **[ui-polish-debug-overlay.md](ui-polish-debug-overlay.md)** | UI 打磨：Debug overlay 默认关 · 空态/侧栏 · TUN 说明 · **已完成 vs 仍缺** |
 | **[p3i-tun-helper.md](p3i-tun-helper.md)** | P3i：TUN 提权 helper · 管理员/wintun 探测 · UAC 重启 · Settings 联动 |

@@ -85,7 +85,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mihomo::{map_proxies, map_rules, ConnectionsPayload};
+use mihomo::{map_proxies, map_proxy_providers, map_rules, ConnectionsPayload};
 
 /// 代理行（stub / 后续真 proxies DTO）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,20 @@ pub struct ProxyRow {
     pub group: String,
     pub delay_ms: Option<u32>,
     pub selected: bool,
+}
+
+/// Mihomo 代理集合（`GET /providers/proxies`）；非 Verge enhance 内核。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyProviderRow {
+    pub name: String,
+    /// `HTTP` / `File` / `Compatible` 等。
+    pub vehicle_type: String,
+    pub proxy_count: u32,
+    /// Compatible 集合刷新无意义。
+    pub refreshable: bool,
+    /// 可选订阅用量摘要（有 subscriptionInfo 时）。
+    pub traffic_label: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 /// 连接行（对齐 Mihomo `/connections` 摘要）。
@@ -217,6 +231,8 @@ pub struct UiSnapshot {
     pub rate_history: RateHistory,
     pub memory_bytes: u64,
     pub proxies: Vec<ProxyRow>,
+    /// 代理集合（providers）；Proxies 页条带读此字段。
+    pub providers: Vec<ProxyProviderRow>,
     pub connections: Vec<ConnectionRow>,
     pub logs: Vec<LogRow>,
     pub rules: Vec<RuleRow>,
@@ -325,6 +341,7 @@ impl UiSnapshot {
             rate_history: RateHistory::new(),
             memory_bytes: 64 * 1024 * 1024,
             proxies: Vec::new(),
+            providers: Vec::new(),
             connections: Vec::new(),
             logs: Vec::new(),
             rules: Vec::new(),
@@ -347,6 +364,7 @@ impl UiSnapshot {
 
 fn fill_stub_lists(snap: &mut UiSnapshot) {
     snap.proxies = stub_proxies(48);
+    snap.providers = stub_providers();
     snap.connections = stub_connections(64);
     snap.logs = stub_logs(80);
     snap.rules = stub_rules(40);
@@ -355,6 +373,9 @@ fn fill_stub_lists(snap: &mut UiSnapshot) {
 fn ensure_stub_lists(snap: &mut UiSnapshot) {
     if snap.proxies.is_empty() {
         snap.proxies = stub_proxies(48);
+    }
+    if snap.providers.is_empty() {
+        snap.providers = stub_providers();
     }
     if snap.connections.is_empty() {
         snap.connections = stub_connections(64);
@@ -365,6 +386,35 @@ fn ensure_stub_lists(snap: &mut UiSnapshot) {
     if snap.rules.is_empty() {
         snap.rules = stub_rules(40);
     }
+}
+
+fn stub_providers() -> Vec<ProxyProviderRow> {
+    vec![
+        ProxyProviderRow {
+            name: "sub-main".into(),
+            vehicle_type: "HTTP".into(),
+            proxy_count: 24,
+            refreshable: true,
+            traffic_label: Some("1.2/50 GB".into()),
+            updated_at: Some("stub".into()),
+        },
+        ProxyProviderRow {
+            name: "Proxy".into(),
+            vehicle_type: "Compatible".into(),
+            proxy_count: 12,
+            refreshable: false,
+            traffic_label: None,
+            updated_at: None,
+        },
+        ProxyProviderRow {
+            name: "default".into(),
+            vehicle_type: "Compatible".into(),
+            proxy_count: 48,
+            refreshable: false,
+            traffic_label: None,
+            updated_at: None,
+        },
+    ]
 }
 
 fn stub_proxies(n: usize) -> Vec<ProxyRow> {
@@ -1019,6 +1069,67 @@ impl Host {
         g.delay_running.load(Ordering::SeqCst)
     }
 
+    /// 刷新单个代理集合（`PUT /providers/proxies/{name}`；stub 本地模拟）。
+    /// Compatible / 不可刷新集合返回 Err。
+    pub fn refresh_proxy_provider(&self, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("provider 名为空".into());
+        }
+        let (stub, client, refreshable) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let refreshable = g
+                .snapshot
+                .providers
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.refreshable)
+                .unwrap_or(true);
+            (g.snapshot.stub, g.client.clone(), refreshable)
+        };
+        if !refreshable {
+            return Err(format!("集合 {name} 为 Compatible，无需刷新"));
+        }
+
+        if stub || client.is_none() {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.snapshot.providers.is_empty() {
+                g.snapshot.providers = stub_providers();
+            }
+            let mut found = false;
+            for row in g.snapshot.providers.iter_mut() {
+                if row.name == name {
+                    row.updated_at = Some("stub-now".into());
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(format!("stub 无集合 {name}"));
+            }
+            let msg = format!("已刷新集合 (stub) · {name}");
+            g.set_notice(true, msg.clone());
+            g.proxy_refresh_countdown = 0;
+            return Ok(msg);
+        }
+
+        let client = client.ok_or_else(|| "no mihomo client".to_string())?;
+        client.update_proxy_provider(name)?;
+        let proxies_payload = client.fetch_proxies().ok();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = refresh_providers_now(&mut g, &client);
+        g.proxy_refresh_countdown = 0;
+        if let Some(payload) = proxies_payload {
+            let new_rows = map_proxies(&payload);
+            if !new_rows.is_empty() {
+                g.snapshot.proxies = new_rows;
+            }
+        }
+        let msg = format!("已刷新集合 · {name}");
+        g.set_notice(true, msg.clone());
+        Ok(msg)
+    }
+
     /// 请求取消进行中的测速（组间 / 叶 chunk 间生效；在飞 HTTP 仍可能跑完）。
     /// 未在跑时为 no-op。
     pub fn cancel_proxies_delay_test(&self) {
@@ -1663,6 +1774,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
         logs_changed,
         rules_changed: false,
         mode_changed: false,
+        providers_changed: false,
     }
 }
 
@@ -1779,10 +1891,11 @@ fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
     }
 }
 
-fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bool) {
+fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bool, bool) {
     // 值变化默认 true（delay）；结构变化仅当名单变。
     let mut values = false;
     let mut structure = false;
+    let mut providers_changed = false;
     if g.proxy_refresh_countdown == 0 {
         g.proxy_refresh_countdown = 4; // ~2s @ 500ms tick
         match client.fetch_proxies() {
@@ -1811,6 +1924,7 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
                 }
             }
         }
+        providers_changed = refresh_providers_now(g, client);
     } else {
         g.proxy_refresh_countdown = g.proxy_refresh_countdown.saturating_sub(1);
         // 非刷新 tick：若已有真列表则不动；空则 stub
@@ -1819,8 +1933,62 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
             structure = true;
             values = true;
         }
+        if g.snapshot.providers.is_empty() {
+            g.snapshot.providers = stub_providers();
+            providers_changed = true;
+        }
     }
-    (values, structure)
+    (values, structure, providers_changed)
+}
+
+fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
+    match client.fetch_proxy_providers() {
+        Ok(payload) => {
+            let new_rows = map_proxy_providers(&payload);
+            let prev: Vec<_> = g
+                .snapshot
+                .providers
+                .iter()
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        p.proxy_count,
+                        p.vehicle_type.clone(),
+                        p.traffic_label.clone(),
+                    )
+                })
+                .collect();
+            let next: Vec<_> = new_rows
+                .iter()
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        p.proxy_count,
+                        p.vehicle_type.clone(),
+                        p.traffic_label.clone(),
+                    )
+                })
+                .collect();
+            let changed = prev != next;
+            if new_rows.is_empty() {
+                if g.snapshot.providers.is_empty() {
+                    g.snapshot.providers = stub_providers();
+                    return true;
+                }
+                return changed;
+            }
+            g.snapshot.providers = new_rows;
+            changed
+        }
+        Err(_) => {
+            if g.snapshot.providers.is_empty() {
+                g.snapshot.providers = stub_providers();
+                true
+            } else {
+                false
+            }
+        }
+    }
 }
 
 fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
@@ -1871,7 +2039,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             push_rate_sample(g);
             g.last_sample = now;
 
-            let (proxy_values_changed, proxy_structure_changed) =
+            let (proxy_values_changed, proxy_structure_changed, providers_changed) =
                 refresh_proxies_if_due(g, &client);
             let rules_changed = refresh_rules_if_due(g, &client);
             let mode_changed = refresh_mode_if_due(g, &client);
@@ -1886,6 +2054,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                 logs_changed,
                 rules_changed,
                 mode_changed,
+                providers_changed,
             }
         }
         Err(e) => {
@@ -1928,6 +2097,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                                 logs_changed,
                                 rules_changed: false,
                                 mode_changed: false,
+                                providers_changed: false,
                             };
                         }
                     }
@@ -1942,6 +2112,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                         logs_changed,
                         rules_changed: false,
                         mode_changed: false,
+                        providers_changed: false,
                     }
                 }
                 DataSourceKind::Stub => tick_stub(g),
@@ -1963,6 +2134,8 @@ pub struct TickOutcome {
     pub rules_changed: bool,
     /// 代理模式变化（toolbar 刷新）。
     pub mode_changed: bool,
+    /// 代理集合（providers）列表变化。
+    pub providers_changed: bool,
 }
 
 /// stub / 真源概况带刷新间隔（同源，避免 UI 双时钟漂移）。
@@ -1980,7 +2153,23 @@ mod tests {
     fn placeholder_is_stub() {
         assert!(UiSnapshot::placeholder().stub);
         assert!(!UiSnapshot::placeholder().proxies.is_empty());
+        assert!(!UiSnapshot::placeholder().providers.is_empty());
         assert!(!UiSnapshot::placeholder().connections.is_empty());
+    }
+
+    #[test]
+    fn stub_refresh_proxy_provider_updates_notice() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let _ = host.tick();
+        let msg = host.refresh_proxy_provider("sub-main").unwrap();
+        assert!(msg.contains("stub"));
+        assert!(host
+            .snapshot()
+            .providers
+            .iter()
+            .any(|p| p.name == "sub-main" && p.updated_at.as_deref() == Some("stub-now")));
+        let err = host.refresh_proxy_provider("Proxy").unwrap_err();
+        assert!(err.contains("Compatible"));
     }
 
     #[test]

@@ -22,7 +22,7 @@
 | 真图标资源 | ✅ 侧栏 SVG 已落地 — 见 [`icons-i18n-dark.md`](icons-i18n-dark.md)；其它页装饰图标未铺 |
 | 基础 i18n | ✅ zh-CN / en + Settings/系统 — 见同上；全页文案未尽翻 |
 | Dark 快速校对 | ✅ Settings 切 Dark 不破布局 / System OS 探测 — 见同上；产品级暗色精修未做 |
-| Verge 级 Profiles | ✅ CRUD/热加载已落地 — 见 [`verge-profiles.md`](verge-profiles.md)；enhance / provider 商店仍无 |
+| Verge 级 Profiles | ✅ CRUD/热加载已落地 — 见 [`verge-profiles.md`](verge-profiles.md)；enhance 内核仍无；proxy providers 见 [`providers-proxies.md`](providers-proxies.md) |
 | TUN 提权 helper | ✅ 最小路径已落地 — 见 [`p3i-tun-helper.md`](p3i-tun-helper.md)；仍无 Service Mode |
 | 安装器体验 | release 脚本有，安装向导/首次引导未做 |
 | 测速 UX | 有进度 + **取消**（v0.1.15）；无线程池可视化 |

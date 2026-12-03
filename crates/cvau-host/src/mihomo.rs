@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::{ProxyMode, ProxyRow, RuleRow};
+use crate::{ProxyMode, ProxyProviderRow, ProxyRow, RuleRow};
 
 /// Mihomo 连接列表响应（字段子集）。
 #[derive(Debug, Clone, Deserialize)]
@@ -125,6 +125,57 @@ impl MihomoClient {
             .into_string()
             .map_err(|e| format!("proxies read: {e}"))?;
         serde_json::from_str(&body).map_err(|e| format!("proxies json: {e}"))
+    }
+
+    /// `GET /providers/proxies` — 代理集合列表。
+    pub fn fetch_proxy_providers(&self) -> Result<ProxyProvidersPayload, String> {
+        let url = format!("{}/providers/proxies", self.base);
+        let req = self.apply_auth(self.agent().get(&url));
+        let body = req
+            .call()
+            .map_err(|e| format!("GET {url}: {e}"))?
+            .into_string()
+            .map_err(|e| format!("providers read: {e}"))?;
+        serde_json::from_str(&body).map_err(|e| format!("providers json: {e}"))
+    }
+
+    /// `PUT /providers/proxies/{name}` — 立即刷新集合（HTTP/File；Compatible 无意义）。
+    pub fn update_proxy_provider(&self, name: &str) -> Result<(), String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(30))
+            .build();
+        let url = format!("{}/providers/proxies/{}", self.base, path_encode(name));
+        let req = self.apply_auth(agent.put(&url));
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                let detail = resp.into_string().unwrap_or_default();
+                if (200..300).contains(&status) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "PUT provider {name}: HTTP {status}{}",
+                        if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {detail}")
+                        }
+                    ))
+                }
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().unwrap_or_default();
+                Err(format!(
+                    "PUT provider {name}: HTTP {code}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {detail}")
+                    }
+                ))
+            }
+            Err(e) => Err(format!("PUT provider {name}: {e}")),
+        }
     }
 
     /// `GET /rules`（只读列表；编辑走外置 D3b）。
@@ -512,6 +563,101 @@ pub struct ProxiesPayload {
     pub proxies: HashMap<String, ProxyInfo>,
 }
 
+/// `GET /providers/proxies` 响应（字段子集）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProxyProvidersPayload {
+    #[serde(default)]
+    pub providers: HashMap<String, ProxyProviderInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProxyProviderInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, rename = "vehicleType")]
+    pub vehicle_type: String,
+    #[serde(default)]
+    pub proxies: Vec<ProviderProxyBrief>,
+    #[serde(default, rename = "updatedAt")]
+    pub updated_at: Option<String>,
+    #[serde(default, rename = "subscriptionInfo")]
+    pub subscription_info: Option<ProviderSubscriptionInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProviderProxyBrief {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProviderSubscriptionInfo {
+    #[serde(default, alias = "Upload", alias = "upload")]
+    pub upload: u64,
+    #[serde(default, alias = "Download", alias = "download")]
+    pub download: u64,
+    #[serde(default, alias = "Total", alias = "total")]
+    pub total: u64,
+    #[serde(default, alias = "Expire", alias = "expire")]
+    pub expire: u64,
+}
+
+fn provider_refreshable(vehicle: &str) -> bool {
+    let v = vehicle.trim().to_ascii_lowercase();
+    !v.is_empty() && v != "compatible"
+}
+
+fn format_provider_traffic(info: &ProviderSubscriptionInfo) -> Option<String> {
+    let used = info.upload.saturating_add(info.download);
+    if used == 0 && info.total == 0 {
+        return None;
+    }
+    if info.total > 0 {
+        Some(format!(
+            "{}/{}",
+            crate::format_bytes(used),
+            crate::format_bytes(info.total)
+        ))
+    } else {
+        Some(crate::format_bytes(used))
+    }
+}
+
+/// 映射代理集合列表（按名称排序；跳过空名）。
+pub fn map_proxy_providers(payload: &ProxyProvidersPayload) -> Vec<ProxyProviderRow> {
+    let mut rows: Vec<ProxyProviderRow> = payload
+        .providers
+        .iter()
+        .map(|(key, info)| {
+            let name = if info.name.is_empty() {
+                key.clone()
+            } else {
+                info.name.clone()
+            };
+            let vehicle = if info.vehicle_type.is_empty() {
+                "—".into()
+            } else {
+                info.vehicle_type.clone()
+            };
+            let traffic = info
+                .subscription_info
+                .as_ref()
+                .and_then(format_provider_traffic);
+            ProxyProviderRow {
+                refreshable: provider_refreshable(&vehicle),
+                name,
+                vehicle_type: vehicle,
+                proxy_count: info.proxies.len() as u32,
+                traffic_label: traffic,
+                updated_at: info.updated_at.clone().filter(|s| !s.is_empty()),
+            }
+        })
+        .filter(|r| !r.name.is_empty())
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    rows
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProxyInfo {
     #[serde(default, rename = "type")]
@@ -728,5 +874,33 @@ mod tests {
     fn map_rules_empty_payload() {
         let p: RulesPayload = serde_json::from_str(r#"{"rules":[]}"#).unwrap();
         assert!(map_rules(&p).is_empty());
+    }
+
+    #[test]
+    fn map_proxy_providers_marks_compatible() {
+        let raw = r#"{
+            "providers": {
+                "sub": {
+                    "name": "sub",
+                    "vehicleType": "HTTP",
+                    "proxies": [{"name":"a"},{"name":"b"}],
+                    "subscriptionInfo": {"Upload":100,"Download":200,"Total":1000,"Expire":0}
+                },
+                "Proxy": {
+                    "name": "Proxy",
+                    "vehicleType": "Compatible",
+                    "proxies": [{"name":"x"}]
+                }
+            }
+        }"#;
+        let p: ProxyProvidersPayload = serde_json::from_str(raw).unwrap();
+        let rows = map_proxy_providers(&p);
+        assert_eq!(rows.len(), 2);
+        let sub = rows.iter().find(|r| r.name == "sub").unwrap();
+        assert!(sub.refreshable);
+        assert_eq!(sub.proxy_count, 2);
+        assert!(sub.traffic_label.is_some());
+        let compat = rows.iter().find(|r| r.name == "Proxy").unwrap();
+        assert!(!compat.refreshable);
     }
 }

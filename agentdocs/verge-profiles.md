@@ -68,9 +68,10 @@ cd X:\code\clash-verge-argus-ui
 | Verge 级 Profiles CRUD / 热加载 | ✅ 本轮 |
 | 订阅头流量/到期 | ✅ 有则显示 |
 | D3b 外置编辑 | ✅ 保留 |
-| Verge enhance / provider 商店 | ❌ |
+| Verge enhance 内核 / 商店 | ❌（订阅合并管线仍不做） |
+| Mihomo proxy providers UI | ✅ 见 [`providers-proxies.md`](providers-proxies.md) |
 | TUN 提权 helper | ✅ 最小路径 — [`p3i-tun-helper.md`](p3i-tun-helper.md)；无 Service Mode |
 | 安装器 / 首次引导 | ❌ |
-| 测速取消 UX | ❌ |
+| 测速取消 UX | ✅ v0.1.15 |
 | 全页 i18n / 暗色精修 | ❌ |
 | 无障碍全面核验 | ❌ |
