@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::util::{consume_ndjson_lines, open_bearer_stream, run_reconnect_loop};
-use crate::LogRow;
+use crate::{LogRow, LOGS_CAP as CAP};
 
 /// `/logs` 单条推送。
 #[derive(Debug, Clone, Deserialize)]
@@ -20,8 +20,6 @@ pub(crate) struct LogPayload {
     #[serde(default)]
     pub payload: String,
 }
-
-const CAP: usize = 500;
 
 #[derive(Debug, Default)]
 struct FeedState {
