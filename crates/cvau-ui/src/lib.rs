@@ -2238,8 +2238,11 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                     if desktop.sparkline.advance_dt(dt_ms) {
                         dirty = true;
                     }
-                    // 驱逐被替换的 sparkline Image，避免 GPUI 按字节 hash 无限堆积解码纹理。
+                    // 驱逐旧 sparkline：asset 槽 + 窗口 atlas 纹理（仅 remove_asset 会漏 GPU）。
                     for stale in desktop.sparkline.drain_stale_images() {
+                        if let Some(rendered) = stale.clone().get_render_image(win, cx) {
+                            cx.drop_image(rendered, Some(win));
+                        }
                         stale.remove_asset(cx);
                     }
                     if dirty {
