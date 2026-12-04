@@ -2226,8 +2226,11 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                     let mut dirty = false;
                     if since_host >= UI_TICK {
                         since_host -= UI_TICK;
-                        desktop.apply_host_tick();
-                        dirty = true;
+                        let outcome = desktop.apply_host_tick();
+                        // P0-B：仅在按因失效或 sparkline 已因新采样变脏时 notify。
+                        if outcome.any_dirty() || desktop.sparkline.animating {
+                            dirty = true;
+                        }
                     }
                     // Host tick 与中间帧共用同一 advance_dt 律（不再互斥跳过 ease）。
                     if desktop.sparkline.advance_dt(dt_ms) {
