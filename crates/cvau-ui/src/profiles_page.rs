@@ -9,6 +9,7 @@ use gpui::{
     ParentElement, SharedString, Styled,
 };
 
+use crate::control_shell;
 use crate::regions::RegionKind;
 use crate::theme::{control, radius, Palette};
 use crate::Desktop;
@@ -401,16 +402,8 @@ fn action_chip(
 ) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
-    // Fluent small chip：与 toolbar 控件同 pad / r4 / 盒内居中
-    div()
+    control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
         .id(id)
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
         .when(enabled, |el| {
             el.cursor_pointer()
                 .text_color(p.ink)

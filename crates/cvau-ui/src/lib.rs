@@ -1448,16 +1448,10 @@ impl Desktop {
                             )))
                             .when(self.snapshot.delay_leaf_capped, |el| {
                                 el.child(
-                                    div()
+                                    control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
                                         .id("badge-delay-leaf-capped")
-                                        .h(px(control::HEIGHT_SMALL))
-                                        .px(px(control::PAD_X_SMALL))
-                                        .rounded(px(radius::CONTROL))
-                                        .flex()
-                                        .items_center()
                                         .bg(p.warning)
                                         .text_color(p.on_accent)
-                                        .text_xs()
                                         .child(format!(
                                             "叶截断 {}/{}",
                                             self.snapshot.delay_leaf_tested,
@@ -1551,10 +1545,10 @@ impl Desktop {
                                 this.regions.count(RegionKind::Navigation),
                                 this.regions.count(RegionKind::Vitals),
                             )
+                            .into()
                         } else {
                             "已滚动代理列表".into()
-                        }
-                        .into();
+                        };
                         cx.notify();
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Proxies))
@@ -1625,36 +1619,25 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_xs().text_color(p.ink_3).child(
-                                if self.snapshot.debug_overlay {
-                                    format!(
-                                        "virtual {}–{} / {} · {}",
-                                        window.first.saturating_add(1).min(total.max(1)),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.ink_3)
+                                    .child(window_range_label(
+                                        window.first,
                                         window.end(),
                                         total,
-                                        self.snapshot.active_source.live_label()
-                                    )
-                                } else {
-                                    format!(
-                                        "{}–{} / {}",
-                                        window.first.saturating_add(1).min(total.max(1)),
-                                        window.end(),
-                                        total
-                                    )
-                                },
-                            ))
+                                        self.snapshot
+                                            .debug_overlay
+                                            .then_some(self.snapshot.active_source.live_label()),
+                                    )),
+                            )
                             .when(self.snapshot.connections_capped, |el| {
                                 el.child(
-                                    div()
+                                    control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
                                         .id("badge-conns-capped")
-                                        .h(px(control::HEIGHT_SMALL))
-                                        .px(px(control::PAD_X_SMALL))
-                                        .rounded(px(radius::CONTROL))
-                                        .flex()
-                                        .items_center()
                                         .bg(p.warning)
                                         .text_color(p.on_accent)
-                                        .text_xs()
                                         .child(format!(
                                             "截断 {CONNECTIONS_CAP}/{}",
                                             self.snapshot.connections_total
@@ -1683,12 +1666,11 @@ impl Desktop {
                         this.connection_table
                             .scroll_by(dy, this.snapshot.connections.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
-                        this.status = format!(
-                            "scroll connections · table={} vitals={} (scroll ≠ traffic)",
-                            this.regions.count(RegionKind::TableBody),
-                            this.regions.count(RegionKind::Vitals),
-                        )
-                        .into();
+                        this.status = scroll_region_status(
+                            "connections",
+                            &this.regions,
+                            " (scroll ≠ traffic)",
+                        );
                         cx.notify();
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Connections))
@@ -1711,15 +1693,14 @@ impl Desktop {
         let total = self.snapshot.logs.len();
         let window = self.log_table.window(total);
         let rows = self.snapshot.logs.window_vec(window.first, window.end());
-        let src = if self.snapshot.debug_overlay {
-            if self.snapshot.stub {
-                "stub"
+        let logs_extra = self
+            .snapshot
+            .debug_overlay
+            .then_some(if self.snapshot.stub {
+                "stub · 按因刷新"
             } else {
-                "mihomo /logs"
-            }
-        } else {
-            ""
-        };
+                "mihomo /logs · 按因刷新"
+            });
 
         div()
             .flex()
@@ -1737,24 +1718,17 @@ impl Desktop {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("Logs"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(
-                        if self.snapshot.debug_overlay {
-                            format!(
-                                "virtual {}–{} / {} · {} · 按因刷新",
-                                window.first.saturating_add(1).min(total.max(1)),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.ink_3)
+                            .child(window_range_label(
+                                window.first,
                                 window.end(),
                                 total,
-                                src
-                            )
-                        } else {
-                            format!(
-                                "{}–{} / {}",
-                                window.first.saturating_add(1).min(total.max(1)),
-                                window.end(),
-                                total
-                            )
-                        },
-                    )),
+                                logs_extra,
+                            )),
+                    ),
             )
             .child(log_header(p))
             .child(
@@ -1773,12 +1747,7 @@ impl Desktop {
                         let dy: f32 = -f32::from(pixel_delta.y);
                         this.log_table.scroll_by(dy, this.snapshot.logs.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
-                        this.status = format!(
-                            "scroll logs · table={} vitals={}",
-                            this.regions.count(RegionKind::TableBody),
-                            this.regions.count(RegionKind::Vitals),
-                        )
-                        .into();
+                        this.status = scroll_region_status("logs", &this.regions, "");
                         cx.notify();
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Logs))
@@ -1805,15 +1774,14 @@ impl Desktop {
             .get(window.first..window.end())
             .unwrap_or(&[])
             .to_vec();
-        let src = if self.snapshot.debug_overlay {
-            if self.snapshot.stub {
+        let rules_extra = self
+            .snapshot
+            .debug_overlay
+            .then_some(if self.snapshot.stub {
                 "stub"
             } else {
                 "GET /rules"
-            }
-        } else {
-            ""
-        };
+            });
 
         div()
             .flex()
@@ -1837,24 +1805,17 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_xs().text_color(p.ink_3).child(
-                                if self.snapshot.debug_overlay {
-                                    format!(
-                                        "virtual {}–{} / {} · {}",
-                                        window.first.saturating_add(1).min(total.max(1)),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.ink_3)
+                                    .child(window_range_label(
+                                        window.first,
                                         window.end(),
                                         total,
-                                        src
-                                    )
-                                } else {
-                                    format!(
-                                        "{}–{} / {}",
-                                        window.first.saturating_add(1).min(total.max(1)),
-                                        window.end(),
-                                        total
-                                    )
-                                },
-                            ))
+                                        rules_extra,
+                                    )),
+                            )
                             .when_some(self.snapshot.rules_fetch_err.clone(), |el, err| {
                                 el.child(
                                     div()
@@ -1864,19 +1825,12 @@ impl Desktop {
                                 )
                             })
                             .child(
-                                div()
+                                control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
                                     .id("btn-rules-external-edit")
-                                    .h(px(control::HEIGHT_SMALL))
-                                    .px(px(control::PAD_X_SMALL))
-                                    .rounded(px(radius::CONTROL))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
                                     .cursor_pointer()
                                     .bg(p.hover)
                                     .border_1()
                                     .border_color(p.stroke)
-                                    .text_xs()
                                     .text_color(p.ink)
                                     .child(if self.snapshot.debug_overlay {
                                         "外置编辑 D3b"
@@ -1931,12 +1885,7 @@ impl Desktop {
                         let dy: f32 = -f32::from(pixel_delta.y);
                         this.rule_table.scroll_by(dy, this.snapshot.rules.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
-                        this.status = format!(
-                            "scroll rules · table={} vitals={}",
-                            this.regions.count(RegionKind::TableBody),
-                            this.regions.count(RegionKind::Vitals),
-                        )
-                        .into();
+                        this.status = scroll_region_status("rules", &this.regions, "");
                         cx.notify();
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Rules))
@@ -2097,6 +2046,18 @@ fn virtual_table_column(
         .child(div().w_full().h(px(bottom)).flex_none())
 }
 
+/// Fluent 控件壳（h / pad / r4 / 居中 / text_xs）— Settings chip、toolbar、行内 badge 共用。
+pub(crate) fn control_shell(height: f32, pad_x: f32) -> gpui::Div {
+    div()
+        .h(px(height))
+        .px(px(pad_x))
+        .rounded(px(radius::CONTROL))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+}
+
 /// 小控件按钮（h24 · pad-x 8）。
 pub(crate) fn toolbar_btn(
     id: impl Into<SharedString>,
@@ -2130,20 +2091,13 @@ pub(crate) fn fluent_btn(
 ) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
-    div()
+    control_shell(height, pad_x)
         .id(id)
         .relative()
-        .h(px(height))
-        .px(px(pad_x))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
         .cursor_pointer()
         .bg(p.control)
         .border_1()
         .border_color(p.stroke)
-        .text_xs()
         .text_color(p.ink)
         .hover(|el| el.bg(p.accent).text_color(p.on_accent))
         .child(label)
@@ -2155,6 +2109,25 @@ pub(crate) fn fluent_btn(
                 cx.notify();
             }),
         )
+}
+
+/// 虚拟表窗口文案：`1–20 / 100`；debug 时前缀 `virtual` 并附带 ` · {extra}`。
+fn window_range_label(first: usize, end: usize, total: usize, debug_extra: Option<&str>) -> String {
+    let start = first.saturating_add(1).min(total.max(1));
+    match debug_extra {
+        Some(extra) => format!("virtual {start}–{end} / {total} · {extra}"),
+        None => format!("{start}–{end} / {total}"),
+    }
+}
+
+/// 滚动状态条（debug regions 计数）。
+fn scroll_region_status(kind: &str, regions: &RegionLedger, note: &str) -> SharedString {
+    format!(
+        "scroll {kind} · table={} vitals={}{note}",
+        regions.count(RegionKind::TableBody),
+        regions.count(RegionKind::Vitals),
+    )
+    .into()
 }
 
 pub(crate) fn empty_table_hint(p: Palette, title: &str, hint: &str) -> impl IntoElement {
