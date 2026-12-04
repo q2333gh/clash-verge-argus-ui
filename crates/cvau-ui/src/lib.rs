@@ -21,7 +21,7 @@ use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
     open_settings_in_editor, should_show_first_run, DataSourceKind, Host, ProfileRow, ProxyMode,
-    TickOutcome, UiSnapshot, CONNECTIONS_CAP, UI_TICK,
+    TickOutcome, UiPageHint, UiSnapshot, CONNECTIONS_CAP, UI_TICK,
 };
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context,
@@ -76,6 +76,7 @@ impl Desktop {
         sparkline.sync_ex(&snapshot.rate_history, true);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
         let show_first_run = should_show_first_run();
+        host.set_ui_page(UiPageHint::Home);
         Self {
             page: Page::Home,
             theme,
@@ -488,6 +489,7 @@ impl Desktop {
             return;
         }
         self.page = page;
+        self.host.set_ui_page(UiPageHint::from(page));
         self.regions.apply_navigate();
         self.status = format!(
             "navigate → {} | vitals={} nav={} page={} table={}",
