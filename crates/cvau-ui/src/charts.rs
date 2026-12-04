@@ -242,7 +242,8 @@ impl SparklineCache {
     /// `snap`：测试 / 首帧立刻贴目标，避免多帧才看得见曲线。
     pub fn sync_ex(&mut self, history: &RateHistory, snap: bool) -> bool {
         let prev_seq = self.last_seq;
-        if history.sample_seq != prev_seq {
+        let seq_changed = history.sample_seq != prev_seq;
+        if seq_changed {
             let delta = history.sample_seq.wrapping_sub(prev_seq);
             // FIFO 前进 δ 列：消费等量 scroll phase，保持水平连续。
             self.scroll_phase = (self.scroll_phase - delta as f64).max(0.0);
@@ -267,10 +268,14 @@ impl SparklineCache {
             self.eased_down = self.target_down.clone();
             self.animating = false;
             self.rebuild_png();
-        } else {
-            // Ease + scroll 交给 advance_dt（与中间帧同一律）。
-            self.animating = true;
+            return true;
         }
+        if !seq_changed {
+            // Host idle 跳过重复 0/0 采样：勿重启 animating / notify 风暴。
+            return false;
+        }
+        // Ease + scroll 交给 advance_dt（与中间帧同一律）。
+        self.animating = true;
         true
     }
 

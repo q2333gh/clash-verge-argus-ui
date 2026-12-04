@@ -234,6 +234,9 @@ impl RateSource {
 }
 
 /// 宿主侧 UI 快照（流量 / 连接 / 代理等）——侧栏与概况带读同一份。
+///
+/// 重列表（proxies / providers / connections / logs / rules）用 `Arc` 持有，
+/// 使 `Host::snapshot()` / UI 每 500ms 的 clone 只抬引用计数，避免整表深拷贝。
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiSnapshot {
     pub traffic_up: u64,
@@ -245,13 +248,13 @@ pub struct UiSnapshot {
     /// 速率历史（采样时钟推进；Home 迷你曲线读此缓冲）。
     pub rate_history: RateHistory,
     pub memory_bytes: u64,
-    pub proxies: Vec<ProxyRow>,
+    pub proxies: Arc<Vec<ProxyRow>>,
     /// 代理集合（providers）；Proxies 页条带读此字段。
-    pub providers: Vec<ProxyProviderRow>,
-    pub connections: Vec<ConnectionRow>,
+    pub providers: Arc<Vec<ProxyProviderRow>>,
+    pub connections: Arc<Vec<ConnectionRow>>,
     /// 日志行环形缓冲（容量 [`LOGS_CAP`]）。
-    pub logs: RingBuffer<LogRow>,
-    pub rules: Vec<RuleRow>,
+    pub logs: Arc<RingBuffer<LogRow>>,
+    pub rules: Arc<Vec<RuleRow>>,
     /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
     pub home_show_cards: bool,
     /// 开发用 Debug overlay（regions / stub 指示）；默认关。
@@ -356,11 +359,11 @@ impl UiSnapshot {
             rate_source: RateSource::Stub,
             rate_history: RateHistory::new(),
             memory_bytes: 64 * 1024 * 1024,
-            proxies: Vec::new(),
-            providers: Vec::new(),
-            connections: Vec::new(),
-            logs: RingBuffer::with_capacity(LOGS_CAP),
-            rules: Vec::new(),
+            proxies: Arc::new(Vec::new()),
+            providers: Arc::new(Vec::new()),
+            connections: Arc::new(Vec::new()),
+            logs: Arc::new(RingBuffer::with_capacity(LOGS_CAP)),
+            rules: Arc::new(Vec::new()),
             home_show_cards: false,
             debug_overlay: false,
             system_proxy: false,
@@ -379,28 +382,32 @@ impl UiSnapshot {
 }
 
 fn fill_stub_lists(snap: &mut UiSnapshot) {
-    snap.proxies = stub_proxies(48);
-    snap.providers = stub_providers();
-    snap.connections = stub_connections(64);
-    snap.logs.replace_from_iter(stub_logs(80));
-    snap.rules = stub_rules(40);
+    snap.proxies = Arc::new(stub_proxies(48));
+    snap.providers = Arc::new(stub_providers());
+    snap.connections = Arc::new(stub_connections(64));
+    let mut logs = RingBuffer::with_capacity(LOGS_CAP);
+    logs.replace_from_iter(stub_logs(80));
+    snap.logs = Arc::new(logs);
+    snap.rules = Arc::new(stub_rules(40));
 }
 
 fn ensure_stub_lists(snap: &mut UiSnapshot) {
     if snap.proxies.is_empty() {
-        snap.proxies = stub_proxies(48);
+        snap.proxies = Arc::new(stub_proxies(48));
     }
     if snap.providers.is_empty() {
-        snap.providers = stub_providers();
+        snap.providers = Arc::new(stub_providers());
     }
     if snap.connections.is_empty() {
-        snap.connections = stub_connections(64);
+        snap.connections = Arc::new(stub_connections(64));
     }
     if snap.logs.is_empty() {
-        snap.logs.replace_from_iter(stub_logs(80));
+        let mut logs = RingBuffer::with_capacity(LOGS_CAP);
+        logs.replace_from_iter(stub_logs(80));
+        snap.logs = Arc::new(logs);
     }
     if snap.rules.is_empty() {
-        snap.rules = stub_rules(40);
+        snap.rules = Arc::new(stub_rules(40));
     }
 }
 
@@ -672,9 +679,9 @@ impl Host {
                     snapshot.active_source = ActiveSource::Mihomo;
                     snapshot.stub = false;
                     snapshot.source_detail = format!("mihomo {} · {ver}", c.base());
-                    snapshot.connections.clear();
-                    snapshot.logs.clear();
-                    snapshot.rules.clear();
+                    snapshot.connections = Arc::new(Vec::new());
+                    snapshot.logs = Arc::new(RingBuffer::with_capacity(LOGS_CAP));
+                    snapshot.rules = Arc::new(Vec::new());
                     traffic_feed = Some(TrafficFeed::start(
                         config.mihomo_url.clone(),
                         config.mihomo_secret.clone(),
@@ -696,10 +703,10 @@ impl Host {
                         snapshot.active_source = ActiveSource::Mihomo;
                         snapshot.stub = false;
                         snapshot.source_detail = format!("mihomo ERROR · {}: {e}", c.base());
-                        snapshot.connections.clear();
-                        snapshot.proxies.clear();
-                        snapshot.logs.clear();
-                        snapshot.rules.clear();
+                        snapshot.connections = Arc::new(Vec::new());
+                        snapshot.proxies = Arc::new(Vec::new());
+                        snapshot.logs = Arc::new(RingBuffer::with_capacity(LOGS_CAP));
+                        snapshot.rules = Arc::new(Vec::new());
                         traffic_feed = Some(TrafficFeed::start(
                             config.mihomo_url.clone(),
                             config.mihomo_secret.clone(),
@@ -1050,7 +1057,11 @@ impl Host {
     pub fn select_proxy(&self, group: &str, name: &str) -> Result<(), String> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.snapshot.stub || g.client.is_none() {
-            apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
+            apply_local_proxy_selection(
+                Arc::make_mut(&mut g.snapshot.proxies).as_mut_slice(),
+                group,
+                name,
+            );
             g.set_notice(true, format!("select {group}/{name} (stub)"));
             return Ok(());
         }
@@ -1060,7 +1071,11 @@ impl Host {
             .ok_or_else(|| "no mihomo client".to_string())?;
         match client.select_proxy(group, name) {
             Ok(()) => {
-                apply_local_proxy_selection(&mut g.snapshot.proxies, group, name);
+                apply_local_proxy_selection(
+                    Arc::make_mut(&mut g.snapshot.proxies).as_mut_slice(),
+                    group,
+                    name,
+                );
                 g.proxy_refresh_countdown = 0;
                 g.set_notice(true, format!("select {group}/{name}"));
                 Ok(())
@@ -1114,10 +1129,10 @@ impl Host {
         if stub || client.is_none() {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.snapshot.providers.is_empty() {
-                g.snapshot.providers = stub_providers();
+                g.snapshot.providers = Arc::new(stub_providers());
             }
             let mut found = false;
-            for row in g.snapshot.providers.iter_mut() {
+            for row in Arc::make_mut(&mut g.snapshot.providers).iter_mut() {
                 if row.name == name {
                     row.updated_at = Some("stub-now".into());
                     found = true;
@@ -1142,7 +1157,7 @@ impl Host {
         if let Some(payload) = proxies_payload {
             let new_rows = map_proxies(&payload);
             if !new_rows.is_empty() {
-                g.snapshot.proxies = new_rows;
+                g.snapshot.proxies = Arc::new(new_rows);
             }
         }
         let msg = format!("已刷新集合 · {name}");
@@ -1299,7 +1314,10 @@ impl Host {
     fn test_proxies_delay_stub(&self) -> Result<String, String> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0u32;
-        for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+        for (i, row) in Arc::make_mut(&mut g.snapshot.proxies)
+            .iter_mut()
+            .enumerate()
+        {
             row.delay_ms = Some(20 + (i as u32 * 17) % 380);
             n += 1;
         }
@@ -1485,9 +1503,9 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
                     g.snapshot.active_source = ActiveSource::Mihomo;
                     g.snapshot.stub = false;
                     g.snapshot.source_detail = format!("mihomo {} · {ver}", client.base());
-                    g.snapshot.connections.clear();
-                    g.snapshot.logs.clear();
-                    g.snapshot.rules.clear();
+                    g.snapshot.connections = Arc::new(Vec::new());
+                    g.snapshot.logs = Arc::new(RingBuffer::with_capacity(LOGS_CAP));
+                    g.snapshot.rules = Arc::new(Vec::new());
                     restart_live_feeds(g);
                 }
                 Err(e) => {
@@ -1513,9 +1531,34 @@ fn apply_source_kind(g: &mut HostInner, kind: DataSourceKind) {
 }
 
 fn push_rate_sample(g: &mut HostInner) {
-    g.snapshot
-        .rate_history
-        .push(g.snapshot.up_rate, g.snapshot.down_rate);
+    let up = g.snapshot.up_rate;
+    let down = g.snapshot.down_rate;
+    // Idle 0/0：勿重复 push，避免 sparkline 每 tick 强制 scroll/notify。
+    // 非零稳态速率仍每拍采样，曲线保持滚动。
+    if up == 0 && down == 0 {
+        if let Some((lu, ld)) = g.snapshot.rate_history.iter().last() {
+            if lu == 0 && ld == 0 {
+                return;
+            }
+        }
+    }
+    g.snapshot.rate_history.push(up, down);
+}
+
+/// 连接行 id 序列是否变化（增删/重排）。
+fn connections_structure_changed(prev: &[ConnectionRow], next: &[ConnectionRow]) -> bool {
+    if prev.len() != next.len() {
+        return true;
+    }
+    prev.iter().zip(next.iter()).any(|(a, b)| a.id != b.id)
+}
+
+/// 概况带速率字段是否变化（不含 rate_history 采样）。
+fn traffic_vitals_changed(
+    before: (u64, u64, u64, u64, RateSource),
+    after: (u64, u64, u64, u64, RateSource),
+) -> bool {
+    before != after
 }
 
 struct DelayTestResult {
@@ -1657,7 +1700,7 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
     let (progress, msg, applied) = {
         let mut g = host.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut applied = 0u32;
-        for row in g.snapshot.proxies.iter_mut() {
+        for row in Arc::make_mut(&mut g.snapshot.proxies).iter_mut() {
             if let Some(d) = result.delay_map.get(&row.name) {
                 row.delay_ms = Some(*d);
                 applied += 1;
@@ -1754,13 +1797,19 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     ensure_stub_lists(&mut g.snapshot);
 
     let t = g.snapshot.tick;
-    for (i, row) in g.snapshot.proxies.iter_mut().enumerate() {
+    for (i, row) in Arc::make_mut(&mut g.snapshot.proxies)
+        .iter_mut()
+        .enumerate()
+    {
         if let Some(d) = row.delay_ms.as_mut() {
             let jitter = ((t as u32 + i as u32 * 3) % 11) as i32 - 5;
             *d = (*d as i32 + jitter).clamp(10, 800) as u32;
         }
     }
-    for (i, row) in g.snapshot.connections.iter_mut().enumerate() {
+    for (i, row) in Arc::make_mut(&mut g.snapshot.connections)
+        .iter_mut()
+        .enumerate()
+    {
         row.upload = row.upload.saturating_add(((t + i as u64) % 97) * 16);
         row.download = row.download.saturating_add(((t + i as u64) % 131) * 48);
     }
@@ -1768,7 +1817,7 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     let mut logs_changed = false;
     if t % 3 == 0 {
         let id = format!("stub-log-live-{t}");
-        g.snapshot.logs.push(LogRow {
+        Arc::make_mut(&mut g.snapshot.logs).push(LogRow {
             id,
             level: if t % 6 == 0 { "warning" } else { "info" }.into(),
             message: format!("stub tick #{t} heartbeat"),
@@ -1850,18 +1899,18 @@ fn refresh_rules_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
                 let new_rows = map_rules(&payload);
                 if new_rows.is_empty() {
                     if g.snapshot.rules.is_empty() {
-                        g.snapshot.rules = stub_rules(40);
+                        g.snapshot.rules = Arc::new(stub_rules(40));
                         return true;
                     }
                     return false;
                 }
-                let changed = g.snapshot.rules != new_rows;
-                g.snapshot.rules = new_rows;
+                let changed = g.snapshot.rules.as_ref() != &new_rows;
+                g.snapshot.rules = Arc::new(new_rows);
                 changed
             }
             Err(_) => {
                 if g.snapshot.rules.is_empty() {
-                    g.snapshot.rules = stub_rules(40);
+                    g.snapshot.rules = Arc::new(stub_rules(40));
                     true
                 } else {
                     false
@@ -1871,7 +1920,7 @@ fn refresh_rules_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
     } else {
         g.rules_refresh_countdown = g.rules_refresh_countdown.saturating_sub(1);
         if g.snapshot.rules.is_empty() {
-            g.snapshot.rules = stub_rules(40);
+            g.snapshot.rules = Arc::new(stub_rules(40));
             true
         } else {
             false
@@ -1881,7 +1930,7 @@ fn refresh_rules_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
 
 fn drain_logs_feed(g: &mut HostInner) -> bool {
     if let Some(feed) = g.logs_feed.as_ref() {
-        feed.drain_into(&mut g.snapshot.logs)
+        feed.drain_into(Arc::make_mut(&mut g.snapshot.logs))
     } else {
         false
     }
@@ -1919,7 +1968,7 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
                 let new_rows = map_proxies(&payload);
                 if new_rows.is_empty() {
                     if g.snapshot.proxies.is_empty() {
-                        g.snapshot.proxies = stub_proxies(48);
+                        g.snapshot.proxies = Arc::new(stub_proxies(48));
                         structure = true;
                     }
                     values = true;
@@ -1929,12 +1978,12 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
                     let new_names: Vec<_> = new_rows.iter().map(|p| p.name.clone()).collect();
                     structure = prev_names != new_names;
                     values = true;
-                    g.snapshot.proxies = new_rows;
+                    g.snapshot.proxies = Arc::new(new_rows);
                 }
             }
             Err(_) => {
                 if g.snapshot.proxies.is_empty() {
-                    g.snapshot.proxies = stub_proxies(48);
+                    g.snapshot.proxies = Arc::new(stub_proxies(48));
                     structure = true;
                     values = true;
                 }
@@ -1945,12 +1994,12 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
         g.proxy_refresh_countdown = g.proxy_refresh_countdown.saturating_sub(1);
         // 非刷新 tick：若已有真列表则不动；空则 stub
         if g.snapshot.proxies.is_empty() {
-            g.snapshot.proxies = stub_proxies(48);
+            g.snapshot.proxies = Arc::new(stub_proxies(48));
             structure = true;
             values = true;
         }
         if g.snapshot.providers.is_empty() {
-            g.snapshot.providers = stub_providers();
+            g.snapshot.providers = Arc::new(stub_providers());
             providers_changed = true;
         }
     }
@@ -1988,17 +2037,17 @@ fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
             let changed = prev != next;
             if new_rows.is_empty() {
                 if g.snapshot.providers.is_empty() {
-                    g.snapshot.providers = stub_providers();
+                    g.snapshot.providers = Arc::new(stub_providers());
                     return true;
                 }
                 return changed;
             }
-            g.snapshot.providers = new_rows;
+            g.snapshot.providers = Arc::new(new_rows);
             changed
         }
         Err(_) => {
             if g.snapshot.providers.is_empty() {
-                g.snapshot.providers = stub_providers();
+                g.snapshot.providers = Arc::new(stub_providers());
                 true
             } else {
                 false
@@ -2024,22 +2073,34 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
     match client.fetch_connections() {
         Ok(payload) => {
             g.fail_streak = 0;
-            let prev_ids: Vec<String> = g
-                .snapshot
-                .connections
-                .iter()
-                .map(|c| c.id.clone())
-                .collect();
             let new_rows = map_connections(&payload);
-            let structure_changed = {
-                let new_ids: Vec<_> = new_rows.iter().map(|c| c.id.clone()).collect();
-                new_ids != prev_ids
-            };
+            let structure_changed =
+                connections_structure_changed(g.snapshot.connections.as_ref(), &new_rows);
+            let connections_values_changed = g.snapshot.connections.as_ref() != &new_rows;
 
+            let prev_traffic = (
+                g.snapshot.up_rate,
+                g.snapshot.down_rate,
+                g.snapshot.traffic_up,
+                g.snapshot.traffic_down,
+                g.snapshot.rate_source,
+            );
             let now = Instant::now();
             apply_rates_from_traffic_or_delta(g, payload.upload_total, payload.download_total, now);
+            let traffic_changed = traffic_vitals_changed(
+                prev_traffic,
+                (
+                    g.snapshot.up_rate,
+                    g.snapshot.down_rate,
+                    g.snapshot.traffic_up,
+                    g.snapshot.traffic_down,
+                    g.snapshot.rate_source,
+                ),
+            );
 
-            g.snapshot.connections = new_rows;
+            if connections_values_changed {
+                g.snapshot.connections = Arc::new(new_rows);
+            }
             g.snapshot.active_source = ActiveSource::Mihomo;
             g.snapshot.stub = false;
             g.snapshot.home_show_cards = g.config.home_show_cards;
@@ -2062,10 +2123,10 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             let logs_changed = drain_logs_feed(g);
 
             TickOutcome {
-                traffic_changed: true,
+                traffic_changed,
                 proxy_values_changed,
                 proxy_structure_changed,
-                connections_values_changed: true,
+                connections_values_changed,
                 connections_structure_changed: structure_changed,
                 logs_changed,
                 rules_changed,
@@ -2090,6 +2151,13 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                     let logs_changed = drain_logs_feed(g);
                     if let Some(feed) = g.traffic_feed.as_ref() {
                         if let Some(sample) = feed.latest(Duration::from_millis(2500)) {
+                            let prev_traffic = (
+                                g.snapshot.up_rate,
+                                g.snapshot.down_rate,
+                                g.snapshot.traffic_up,
+                                g.snapshot.traffic_down,
+                                g.snapshot.rate_source,
+                            );
                             g.snapshot.up_rate = sample.up_rate;
                             g.snapshot.down_rate = sample.down_rate;
                             g.snapshot.rate_source = RateSource::TrafficStream;
@@ -2097,6 +2165,16 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                                 g.snapshot.traffic_up = ut;
                                 g.snapshot.traffic_down = dt;
                             }
+                            let traffic_changed = traffic_vitals_changed(
+                                prev_traffic,
+                                (
+                                    g.snapshot.up_rate,
+                                    g.snapshot.down_rate,
+                                    g.snapshot.traffic_up,
+                                    g.snapshot.traffic_down,
+                                    g.snapshot.rate_source,
+                                ),
+                            );
                             g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
                             push_rate_sample(g);
                             g.last_sample = now;
@@ -2105,7 +2183,7 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                                 client.base()
                             );
                             return TickOutcome {
-                                traffic_changed: true,
+                                traffic_changed,
                                 proxy_values_changed: false,
                                 proxy_structure_changed: false,
                                 connections_values_changed: false,
@@ -2152,6 +2230,21 @@ pub struct TickOutcome {
     pub mode_changed: bool,
     /// 代理集合（providers）列表变化。
     pub providers_changed: bool,
+}
+
+impl TickOutcome {
+    /// 任一按因失效为真（供 UI 门控 `cx.notify`）。
+    pub fn any_dirty(self) -> bool {
+        self.traffic_changed
+            || self.proxy_values_changed
+            || self.proxy_structure_changed
+            || self.connections_values_changed
+            || self.connections_structure_changed
+            || self.logs_changed
+            || self.rules_changed
+            || self.mode_changed
+            || self.providers_changed
+    }
 }
 
 /// stub / 真源概况带刷新间隔（同源，避免 UI 双时钟漂移）。
@@ -2636,5 +2729,69 @@ mod tests {
                 &ActionNotice::err("boom")
             );
         }
+    }
+
+    #[test]
+    fn snapshot_clone_shares_heavy_arcs() {
+        let s = UiSnapshot::placeholder();
+        let c = s.clone();
+        assert!(Arc::ptr_eq(&s.connections, &c.connections));
+        assert!(Arc::ptr_eq(&s.proxies, &c.proxies));
+        assert!(Arc::ptr_eq(&s.providers, &c.providers));
+        assert!(Arc::ptr_eq(&s.rules, &c.rules));
+        assert!(Arc::ptr_eq(&s.logs, &c.logs));
+    }
+
+    #[test]
+    fn connections_structure_and_values_diff() {
+        let a = stub_connections(2);
+        let mut b = a.clone();
+        assert!(!connections_structure_changed(&a, &b));
+        assert_eq!(a, b);
+        b[0].upload = b[0].upload.saturating_add(1);
+        assert!(!connections_structure_changed(&a, &b));
+        assert_ne!(a, b);
+        b[0].id = "other-id".into();
+        assert!(connections_structure_changed(&a, &b));
+    }
+
+    #[test]
+    fn push_rate_sample_skips_duplicate_idle_zero() {
+        let host = Host::with_config(HostConfig::stub_only());
+        {
+            let mut g = host.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.snapshot.up_rate = 0;
+            g.snapshot.down_rate = 0;
+            g.snapshot.rate_history = RateHistory::new();
+            push_rate_sample(&mut g);
+            let seq1 = g.snapshot.rate_history.sample_seq;
+            assert_eq!(seq1, 1);
+            push_rate_sample(&mut g);
+            assert_eq!(g.snapshot.rate_history.sample_seq, seq1);
+            g.snapshot.up_rate = 128;
+            push_rate_sample(&mut g);
+            assert_eq!(g.snapshot.rate_history.sample_seq, seq1.wrapping_add(1));
+        }
+    }
+
+    #[test]
+    fn tick_outcome_any_dirty_false_when_quiet() {
+        let quiet = TickOutcome {
+            traffic_changed: false,
+            proxy_values_changed: false,
+            proxy_structure_changed: false,
+            connections_values_changed: false,
+            connections_structure_changed: false,
+            logs_changed: false,
+            rules_changed: false,
+            mode_changed: false,
+            providers_changed: false,
+        };
+        assert!(!quiet.any_dirty());
+        let noisy = TickOutcome {
+            traffic_changed: true,
+            ..quiet
+        };
+        assert!(noisy.any_dirty());
     }
 }
