@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::i18n::{t, LocalePref};
 use crate::theme::{control, radius, Palette, ThemeMode};
-use crate::Desktop;
+use crate::{control_shell, fluent_btn, Desktop};
 
 /// Settings 分组标题。
 fn section_title(title: &str, p: Palette) -> impl IntoElement {
@@ -47,16 +47,6 @@ fn row_label(label: &str, value: String, p: Palette) -> impl IntoElement {
                 .text_color(p.ink)
                 .child(value),
         )
-}
-
-fn action_btn(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    p: Palette,
-    cx: &mut Context<Desktop>,
-    on_click: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
-) -> impl IntoElement {
-    crate::fluent_btn(id, label, p, control::HEIGHT, control::PAD_X, cx, on_click)
 }
 
 impl Desktop {
@@ -112,29 +102,32 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(locale_pref_btn(
+                            .child(pref_chip(
                                 "btn-locale-system",
                                 t(loc, "lang.system"),
                                 LocalePref::System,
                                 self.locale_pref,
                                 p,
                                 cx,
+                                Desktop::set_locale_pref,
                             ))
-                            .child(locale_pref_btn(
+                            .child(pref_chip(
                                 "btn-locale-zh",
                                 t(loc, "lang.zh-CN"),
                                 LocalePref::ZhCn,
                                 self.locale_pref,
                                 p,
                                 cx,
+                                Desktop::set_locale_pref,
                             ))
-                            .child(locale_pref_btn(
+                            .child(pref_chip(
                                 "btn-locale-en",
                                 t(loc, "lang.en"),
                                 LocalePref::En,
                                 self.locale_pref,
                                 p,
                                 cx,
+                                Desktop::set_locale_pref,
                             )),
                     )
                     .child(
@@ -142,37 +135,45 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-open-settings-json",
                                 "打开 settings.json（外置编辑器）",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.open_settings_editor();
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-open-config-dir",
                                 "打开配置目录",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.open_config_dir();
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-reload-settings",
                                 "从磁盘重载",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.reload_settings_from_disk();
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-persist-settings",
                                 "保存当前到 json",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.persist_current_settings();
@@ -198,28 +199,34 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-install-local",
                                 "本机安装 + 快捷方式",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.install_local_shortcuts();
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-desktop-shortcut",
                                 "仅桌面快捷方式",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.create_desktop_shortcut_only();
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-reopen-first-run",
                                 "再次显示欢迎",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.reopen_first_run();
@@ -247,34 +254,39 @@ impl Desktop {
                             .gap_2()
                             .items_center()
                             .flex_wrap()
-                            .child(theme_mode_btn(
+                            .child(pref_chip(
                                 "btn-theme-light",
                                 t(loc, "theme.light"),
                                 ThemeMode::Light,
                                 self.theme,
                                 p,
                                 cx,
+                                Desktop::set_theme_mode,
                             ))
-                            .child(theme_mode_btn(
+                            .child(pref_chip(
                                 "btn-theme-dark",
                                 t(loc, "theme.dark"),
                                 ThemeMode::Dark,
                                 self.theme,
                                 p,
                                 cx,
+                                Desktop::set_theme_mode,
                             ))
-                            .child(theme_mode_btn(
+                            .child(pref_chip(
                                 "btn-theme-system",
                                 t(loc, "theme.system"),
                                 ThemeMode::System,
                                 self.theme,
                                 p,
                                 cx,
+                                Desktop::set_theme_mode,
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-cycle-theme",
                                 format!("循环 → {:?}", self.theme.cycle()),
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.cycle_theme(true);
@@ -300,7 +312,7 @@ impl Desktop {
                         },
                         p,
                     ))
-                    .child(action_btn(
+                    .child(fluent_btn(
                         "btn-toggle-home-cards",
                         if self.snapshot.home_show_cards {
                             "关闭 Home 简单卡片区"
@@ -308,6 +320,8 @@ impl Desktop {
                             "开启 Home 简单卡片区"
                         },
                         p,
+                        control::HEIGHT,
+                        control::PAD_X,
                         cx,
                         |this, _cx| {
                             this.toggle_home_cards(true);
@@ -327,7 +341,7 @@ impl Desktop {
                             "开启后显示概况带 regions 计数、stub 字样与 API 细节；普通使用请保持关闭。",
                         ),
                     )
-                    .child(action_btn(
+                    .child(fluent_btn(
                         "btn-toggle-debug-overlay",
                         if self.snapshot.debug_overlay {
                             "关闭 Debug overlay"
@@ -335,6 +349,8 @@ impl Desktop {
                             "开启 Debug overlay"
                         },
                         p,
+                        control::HEIGHT,
+                        control::PAD_X,
                         cx,
                         |this, _cx| {
                             this.toggle_debug_overlay(true);
@@ -375,13 +391,15 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-cycle-source-settings",
                                 format!(
                                     "切换数据源 → {}",
                                     next_source(cfg.source).as_str()
                                 ),
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.cycle_data_source();
@@ -416,37 +434,45 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-profile-refresh-off",
                                 "关闭",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.set_profile_auto_refresh(0, true);
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-profile-refresh-1h",
                                 "1 小时",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.set_profile_auto_refresh(3600, true);
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-profile-refresh-6h",
                                 "6 小时",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.set_profile_auto_refresh(21600, true);
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-profile-refresh-24h",
                                 "24 小时",
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.set_profile_auto_refresh(86400, true);
@@ -473,7 +499,7 @@ impl Desktop {
                             .items_center()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-sysproxy-toggle",
                                 if self.snapshot.system_proxy {
                                     "关闭系统代理"
@@ -481,6 +507,8 @@ impl Desktop {
                                     "启用系统代理"
                                 },
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.toggle_system_proxy(true);
@@ -557,10 +585,12 @@ impl Desktop {
                             .items_center()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-tun-toggle",
                                 if tun_on { "关闭 TUN" } else { "启用 TUN" },
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.toggle_tun(true);
@@ -578,7 +608,7 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-tun-request-admin",
                                 if prereq.elevated {
                                     "已是管理员"
@@ -586,12 +616,14 @@ impl Desktop {
                                     "以管理员重启"
                                 },
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, cx| {
                                     this.request_tun_admin(cx);
                                 },
                             ))
-                            .child(action_btn(
+                            .child(fluent_btn(
                                 "btn-tun-wintun-help",
                                 if prereq.wintun_ok {
                                     "wintun 已找到"
@@ -599,6 +631,8 @@ impl Desktop {
                                     "打开 wintun 说明"
                                 },
                                 p,
+                                control::HEIGHT,
+                                control::PAD_X,
                                 cx,
                                 |this, _cx| {
                                     this.open_wintun_help();
@@ -812,30 +846,17 @@ fn next_source(kind: DataSourceKind) -> DataSourceKind {
     }
 }
 
-fn theme_mode_btn(
+fn pref_chip<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    mode: ThemeMode,
-    current: ThemeMode,
+    value: T,
+    current: T,
     p: Palette,
     cx: &mut Context<Desktop>,
+    set: fn(&mut Desktop, T, bool),
 ) -> impl IntoElement {
-    choice_chip(id, label, mode == current, p, cx, move |this, cx| {
-        this.set_theme_mode(mode, true);
-        cx.notify();
-    })
-}
-
-fn locale_pref_btn(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    pref: LocalePref,
-    current: LocalePref,
-    p: Palette,
-    cx: &mut Context<Desktop>,
-) -> impl IntoElement {
-    choice_chip(id, label, pref == current, p, cx, move |this, cx| {
-        this.set_locale_pref(pref, true);
+    choice_chip(id, label, value == current, p, cx, move |this, cx| {
+        set(this, value, true);
         cx.notify();
     })
 }
@@ -850,16 +871,9 @@ fn choice_chip(
 ) -> impl IntoElement {
     let id = id.into();
     let label = label.into();
-    div()
+    control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
         .id(id)
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
         .cursor_pointer()
-        .text_xs()
         .border_1()
         .when(active, |el| {
             el.bg(p.accent)
@@ -880,15 +894,8 @@ fn choice_chip(
 }
 
 fn token_swatch(label: &str, color: gpui::Rgba, p: Palette) -> impl IntoElement {
-    div()
-        .h(px(control::HEIGHT_SMALL))
-        .px(px(control::PAD_X_SMALL))
-        .rounded(px(radius::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
+    control_shell(control::HEIGHT_SMALL, control::PAD_X_SMALL)
         .bg(color)
-        .text_xs()
         .text_color(p.on_accent)
         .child(label.to_string())
 }
