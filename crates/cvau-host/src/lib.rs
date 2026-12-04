@@ -10,6 +10,7 @@ mod install;
 mod logs;
 mod mihomo;
 mod profiles;
+mod ring_buffer;
 mod settings;
 mod sys_theme;
 #[cfg(windows)]
@@ -32,6 +33,7 @@ pub use profiles::{
     open_profile_in_editor, open_profiles_directory, profiles_dir, update_subscription,
     ProfileAddResult, ProfileKind, ProfileRow, ProfileUpdateResult, SubscriptionUserInfo,
 };
+pub use ring_buffer::RingBuffer;
 pub use settings::{
     config_dir, load_settings, mark_first_run_completed, open_config_directory,
     open_settings_in_editor, save_settings, settings_path, should_show_first_run, AppSettings,
@@ -84,7 +86,7 @@ impl ProxyMode {
     pub const ALL: [ProxyMode; 3] = [Self::Global, Self::Rule, Self::Direct];
 }
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -149,18 +151,19 @@ pub struct RuleRow {
     pub size: Option<u64>,
 }
 
-/// Home 迷你曲线：采样点环形缓冲（仅采样时钟推进，帧不重算 path）。
+/// Home 迷你曲线：采样点环形缓冲容量（固定；满则覆盖最旧）。
 pub const RATE_HISTORY_CAP: usize = 60;
 
-/// `/connections` 快照行硬上限（防核心瞬时海量连接撑爆 UI 列表）。
+/// `/connections` 快照行硬上限（全量替换后 truncate；非滑动追加窗口）。
 pub const CONNECTIONS_CAP: usize = 512;
 
-/// 日志快照行硬上限（与 `logs::CAP` / stub drain 对齐）。
+/// 日志快照 / feed 环形缓冲容量（满则覆盖最旧）。
 pub const LOGS_CAP: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RateHistory {
-    samples: VecDeque<(u64, u64)>,
+    /// Fixed-capacity ring：满后原地覆盖最旧样本，无 `pop_front`/`drain` 搬移。
+    samples: RingBuffer<(u64, u64)>,
     /// 单调采样序号（UI 用它判断是否需重建 sparkline）。
     pub sample_seq: u64,
 }
@@ -174,16 +177,13 @@ impl Default for RateHistory {
 impl RateHistory {
     pub fn new() -> Self {
         Self {
-            samples: VecDeque::with_capacity(RATE_HISTORY_CAP),
+            samples: RingBuffer::with_capacity(RATE_HISTORY_CAP),
             sample_seq: 0,
         }
     }
 
     pub fn push(&mut self, up: u64, down: u64) {
-        if self.samples.len() >= RATE_HISTORY_CAP {
-            self.samples.pop_front();
-        }
-        self.samples.push_back((up, down));
+        self.samples.push((up, down));
         self.sample_seq = self.sample_seq.wrapping_add(1);
     }
 
@@ -193,6 +193,10 @@ impl RateHistory {
 
     pub fn is_empty(&self) -> bool {
         self.samples.is_empty()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.samples.capacity()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
@@ -245,7 +249,8 @@ pub struct UiSnapshot {
     /// 代理集合（providers）；Proxies 页条带读此字段。
     pub providers: Vec<ProxyProviderRow>,
     pub connections: Vec<ConnectionRow>,
-    pub logs: Vec<LogRow>,
+    /// 日志行环形缓冲（容量 [`LOGS_CAP`]）。
+    pub logs: RingBuffer<LogRow>,
     pub rules: Vec<RuleRow>,
     /// Home：是否显示简单卡片区（D4c 高级项；由 settings 驱动）。
     pub home_show_cards: bool,
@@ -354,7 +359,7 @@ impl UiSnapshot {
             proxies: Vec::new(),
             providers: Vec::new(),
             connections: Vec::new(),
-            logs: Vec::new(),
+            logs: RingBuffer::with_capacity(LOGS_CAP),
             rules: Vec::new(),
             home_show_cards: false,
             debug_overlay: false,
@@ -377,7 +382,7 @@ fn fill_stub_lists(snap: &mut UiSnapshot) {
     snap.proxies = stub_proxies(48);
     snap.providers = stub_providers();
     snap.connections = stub_connections(64);
-    snap.logs = stub_logs(80);
+    snap.logs.replace_from_iter(stub_logs(80));
     snap.rules = stub_rules(40);
 }
 
@@ -392,7 +397,7 @@ fn ensure_stub_lists(snap: &mut UiSnapshot) {
         snap.connections = stub_connections(64);
     }
     if snap.logs.is_empty() {
-        snap.logs = stub_logs(80);
+        snap.logs.replace_from_iter(stub_logs(80));
     }
     if snap.rules.is_empty() {
         snap.rules = stub_rules(40);
@@ -1768,10 +1773,6 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
             level: if t % 6 == 0 { "warning" } else { "info" }.into(),
             message: format!("stub tick #{t} heartbeat"),
         });
-        if g.snapshot.logs.len() > LOGS_CAP {
-            let drain = g.snapshot.logs.len() - LOGS_CAP;
-            g.snapshot.logs.drain(0..drain);
-        }
         logs_changed = true;
     }
 
@@ -2264,11 +2265,15 @@ mod tests {
     #[test]
     fn rate_history_caps() {
         let mut h = RateHistory::new();
+        assert_eq!(h.capacity(), RATE_HISTORY_CAP);
         for i in 0..(RATE_HISTORY_CAP + 10) {
             h.push(i as u64, i as u64 * 2);
         }
         assert_eq!(h.len(), RATE_HISTORY_CAP);
+        assert_eq!(h.capacity(), RATE_HISTORY_CAP);
         assert_eq!(h.sample_seq, (RATE_HISTORY_CAP + 10) as u64);
+        // Overwrite semantics: oldest dropped; newest retained.
+        assert_eq!(h.iter().next().map(|(u, _)| u), Some(10));
     }
 
     #[test]

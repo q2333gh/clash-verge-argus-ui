@@ -1550,12 +1550,7 @@ impl Desktop {
     fn render_logs(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.snapshot.logs.len();
         let window = self.log_table.window(total);
-        let rows: Vec<_> = self
-            .snapshot
-            .logs
-            .get(window.first..window.end())
-            .unwrap_or(&[])
-            .to_vec();
+        let rows = self.snapshot.logs.window_vec(window.first, window.end());
         let src = if self.snapshot.debug_overlay {
             if self.snapshot.stub {
                 "stub"

@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use cvau_host::TickOutcome;
+use cvau_host::{RingBuffer, TickOutcome};
+
+/// Debug overlay 最近失效原因条数上限。
+const LAST_REASONS_CAP: usize = 32;
 
 /// 桌面可独立失效的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,10 +31,19 @@ impl RegionKind {
 }
 
 /// 失效计数器：演示 traffic tick 不碰 Navigation/Toolbar。
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct RegionLedger {
     counts: HashMap<RegionKind, u64>,
-    last_reasons: Vec<String>,
+    last_reasons: RingBuffer<String>,
+}
+
+impl Default for RegionLedger {
+    fn default() -> Self {
+        Self {
+            counts: HashMap::new(),
+            last_reasons: RingBuffer::with_capacity(LAST_REASONS_CAP),
+        }
+    }
 }
 
 impl RegionLedger {
@@ -43,10 +55,6 @@ impl RegionLedger {
         *self.counts.entry(kind).or_insert(0) += 1;
         self.last_reasons
             .push(format!("{}:{}", kind.label(), reason));
-        if self.last_reasons.len() > 32 {
-            let drain = self.last_reasons.len() - 32;
-            self.last_reasons.drain(0..drain);
-        }
     }
 
     pub fn invalidate_many(&mut self, kinds: &[RegionKind], reason: &str) {
@@ -59,8 +67,8 @@ impl RegionLedger {
         self.counts.get(&kind).copied().unwrap_or(0)
     }
 
-    pub fn last_reasons(&self) -> &[String] {
-        &self.last_reasons
+    pub fn last_reasons(&self) -> impl Iterator<Item = &String> {
+        self.last_reasons.iter()
     }
 
     /// 应用 tick 的按因失效（对齐 Argus RegionLedger）。
@@ -187,8 +195,9 @@ mod tests {
         for i in 0..40 {
             ledger.invalidate(RegionKind::Vitals, &format!("r{i}"));
         }
-        assert_eq!(ledger.last_reasons().len(), 32);
-        assert!(ledger.last_reasons()[0].contains("r8"));
-        assert!(ledger.last_reasons().last().unwrap().contains("r39"));
+        let reasons: Vec<_> = ledger.last_reasons().cloned().collect();
+        assert_eq!(reasons.len(), 32);
+        assert!(reasons[0].contains("r8"));
+        assert!(reasons.last().unwrap().contains("r39"));
     }
 }
