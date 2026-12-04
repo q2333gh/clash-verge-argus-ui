@@ -233,6 +233,90 @@ impl RateSource {
     }
 }
 
+/// UI→Host 当前页提示：按页节流 Mihomo HTTP 轮询（流式 traffic/logs 始终保留）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UiPageHint {
+    #[default]
+    Home,
+    Proxies,
+    Profiles,
+    Connections,
+    Rules,
+    Logs,
+    Settings,
+}
+
+impl UiPageHint {
+    pub fn parse(id: &str) -> Option<Self> {
+        match id.trim() {
+            "Home" => Some(Self::Home),
+            "Proxies" => Some(Self::Proxies),
+            "Profiles" => Some(Self::Profiles),
+            "Connections" => Some(Self::Connections),
+            "Rules" => Some(Self::Rules),
+            "Logs" => Some(Self::Logs),
+            "Settings" => Some(Self::Settings),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Proxies => "Proxies",
+            Self::Profiles => "Profiles",
+            Self::Connections => "Connections",
+            Self::Rules => "Rules",
+            Self::Logs => "Logs",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+/// `/connections`：Connections 页每 tick；其它页 ~8s 背景探活/总数。
+const CONN_POLL_FOCUS_TICKS: u32 = 1;
+const CONN_POLL_BG_TICKS: u32 = 16;
+/// `/proxies`：Proxies 页 ~2s；其它页 ~12s。
+const PROXY_POLL_FOCUS_TICKS: u32 = 4;
+const PROXY_POLL_BG_TICKS: u32 = 24;
+/// `/rules`：Rules 页 ~4s；其它页 ~20s。
+const RULES_POLL_FOCUS_TICKS: u32 = 8;
+const RULES_POLL_BG_TICKS: u32 = 40;
+/// `/configs` mode+TUN：Home/Settings ~5s；其它页 ~15s（概况带仍要 mode）。
+const MODE_POLL_FOCUS_TICKS: u32 = 10;
+const MODE_POLL_BG_TICKS: u32 = 30;
+
+fn conn_poll_period(page: UiPageHint) -> u32 {
+    if page == UiPageHint::Connections {
+        CONN_POLL_FOCUS_TICKS
+    } else {
+        CONN_POLL_BG_TICKS
+    }
+}
+
+fn proxy_poll_period(page: UiPageHint) -> u32 {
+    if page == UiPageHint::Proxies {
+        PROXY_POLL_FOCUS_TICKS
+    } else {
+        PROXY_POLL_BG_TICKS
+    }
+}
+
+fn rules_poll_period(page: UiPageHint) -> u32 {
+    if page == UiPageHint::Rules {
+        RULES_POLL_FOCUS_TICKS
+    } else {
+        RULES_POLL_BG_TICKS
+    }
+}
+
+fn mode_poll_period(page: UiPageHint) -> u32 {
+    match page {
+        UiPageHint::Home | UiPageHint::Settings => MODE_POLL_FOCUS_TICKS,
+        _ => MODE_POLL_BG_TICKS,
+    }
+}
+
 /// 宿主侧 UI 快照（流量 / 连接 / 代理等）——侧栏与概况带读同一份。
 ///
 /// 重列表（proxies / providers / connections / logs / rules）用 `Arc` 持有，
@@ -664,6 +748,10 @@ struct HostInner {
     mihomo_last_at: Option<Instant>,
     /// 连续失败次数（auto 用）。
     fail_streak: u32,
+    /// UI 当前页（决定 HTTP 轮询频率）。
+    ui_page: UiPageHint,
+    /// `/connections` 刷新节流（页外背景探活）。
+    connections_refresh_countdown: u32,
     /// 代理列表刷新节流（每 N tick）。
     proxy_refresh_countdown: u32,
     /// 规则列表刷新节流。
@@ -798,6 +886,8 @@ impl Host {
                 mihomo_last_down: None,
                 mihomo_last_at: None,
                 fail_streak: 0,
+                ui_page: UiPageHint::Home,
+                connections_refresh_countdown: 0,
                 proxy_refresh_countdown: 0,
                 rules_refresh_countdown: 0,
                 mode_refresh_countdown: 0,
@@ -807,6 +897,26 @@ impl Host {
                 last_profile_auto_refresh: now,
             })),
         }
+    }
+
+    /// UI 导航时写入当前页；切页立刻拉起该页相关 HTTP（countdown=0）。
+    pub fn set_ui_page(&self, page: UiPageHint) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.ui_page == page {
+            return;
+        }
+        g.ui_page = page;
+        match page {
+            UiPageHint::Connections => g.connections_refresh_countdown = 0,
+            UiPageHint::Proxies => g.proxy_refresh_countdown = 0,
+            UiPageHint::Rules => g.rules_refresh_countdown = 0,
+            UiPageHint::Home | UiPageHint::Settings => g.mode_refresh_countdown = 0,
+            UiPageHint::Profiles | UiPageHint::Logs => {}
+        }
+    }
+
+    pub fn ui_page(&self) -> UiPageHint {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).ui_page
     }
 
     pub fn config(&self) -> HostConfig {
@@ -2005,7 +2115,7 @@ fn apply_rates_from_traffic_or_delta(
 
 fn refresh_rules_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
     if g.rules_refresh_countdown == 0 {
-        g.rules_refresh_countdown = 8; // ~4s @ 500ms tick
+        g.rules_refresh_countdown = rules_poll_period(g.ui_page);
         match client.fetch_rules() {
             Ok(payload) => {
                 g.snapshot.rules_fetch_err = None;
@@ -2044,7 +2154,7 @@ fn drain_logs_feed(g: &mut HostInner) -> bool {
 
 fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
     if g.mode_refresh_countdown == 0 {
-        g.mode_refresh_countdown = 10; // ~5s
+        g.mode_refresh_countdown = mode_poll_period(g.ui_page);
         match client.fetch_configs() {
             Ok(cfg) => {
                 g.snapshot.mode_fetch_err = None;
@@ -2072,7 +2182,7 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
     let mut structure = false;
     let mut providers_changed = false;
     if g.proxy_refresh_countdown == 0 {
-        g.proxy_refresh_countdown = 4; // ~2s @ 500ms tick
+        g.proxy_refresh_countdown = proxy_poll_period(g.ui_page);
         match client.fetch_proxies() {
             Ok(payload) => {
                 g.snapshot.proxies_fetch_err = None;
@@ -2170,6 +2280,93 @@ fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
     }
 }
 
+/// 页外且 traffic 新鲜时跳过 `/connections`；倒计时到点或 Connections 页必拉。
+fn connections_poll_due(g: &HostInner) -> bool {
+    if g.ui_page == UiPageHint::Connections || g.connections_refresh_countdown == 0 {
+        return true;
+    }
+    // traffic 不新鲜时仍拉 connections 做 totals 差分速率。
+    let traffic_fresh = g
+        .traffic_feed
+        .as_ref()
+        .and_then(|f| f.latest(TRAFFIC_FRESH))
+        .is_some();
+    !traffic_fresh
+}
+
+fn apply_rates_from_traffic_only(g: &mut HostInner, now: Instant) -> bool {
+    let prev_traffic = (
+        g.snapshot.up_rate,
+        g.snapshot.down_rate,
+        g.snapshot.traffic_up,
+        g.snapshot.traffic_down,
+        g.snapshot.rate_source,
+    );
+    if let Some(feed) = g.traffic_feed.as_ref() {
+        if let Some(sample) = feed.latest(TRAFFIC_FRESH) {
+            g.snapshot.up_rate = sample.up_rate;
+            g.snapshot.down_rate = sample.down_rate;
+            g.snapshot.rate_source = RateSource::TrafficStream;
+            if let (Some(ut), Some(dt)) = (sample.up_total, sample.down_total) {
+                g.snapshot.traffic_up = ut;
+                g.snapshot.traffic_down = dt;
+            }
+            g.mihomo_last_at = Some(now);
+            return traffic_vitals_changed(
+                prev_traffic,
+                (
+                    g.snapshot.up_rate,
+                    g.snapshot.down_rate,
+                    g.snapshot.traffic_up,
+                    g.snapshot.traffic_down,
+                    g.snapshot.rate_source,
+                ),
+            );
+        }
+    }
+    false
+}
+
+/// 跳过 `/connections` 的轻量 tick：保留 traffic/logs 流 + 页外慢轮询 proxies/rules/mode。
+fn tick_mihomo_without_connections(g: &mut HostInner, client: &MihomoClient) -> TickOutcome {
+    g.connections_refresh_countdown = g.connections_refresh_countdown.saturating_sub(1);
+    let now = Instant::now();
+    let traffic_changed = apply_rates_from_traffic_only(g, now);
+    g.fail_streak = 0;
+    g.snapshot.active_source = ActiveSource::Mihomo;
+    g.snapshot.stub = false;
+    g.snapshot.home_show_cards = g.config.home_show_cards;
+    g.snapshot.debug_overlay = g.config.debug_overlay;
+    g.snapshot.system_proxy = g.config.system_proxy;
+    g.snapshot.source_detail = format!(
+        "mihomo {} · page={} · conns deferred · rate={}",
+        client.base(),
+        g.ui_page.as_str(),
+        g.snapshot.rate_source.as_str()
+    );
+    g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
+    push_rate_sample(g);
+    g.last_sample = now;
+
+    let (proxy_values_changed, proxy_structure_changed, providers_changed) =
+        refresh_proxies_if_due(g, client);
+    let rules_changed = refresh_rules_if_due(g, client);
+    let mode_changed = refresh_mode_if_due(g, client);
+    let logs_changed = drain_logs_feed(g);
+
+    TickOutcome {
+        traffic_changed,
+        proxy_values_changed,
+        proxy_structure_changed,
+        connections_values_changed: false,
+        connections_structure_changed: false,
+        logs_changed,
+        rules_changed,
+        mode_changed,
+        providers_changed,
+    }
+}
+
 fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
     let client = match g.client.clone() {
         Some(c) => c,
@@ -2183,6 +2380,12 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
     if g.traffic_feed.is_none() || g.logs_feed.is_none() {
         restart_live_feeds(g);
     }
+
+    if !connections_poll_due(g) {
+        return tick_mihomo_without_connections(g, &client);
+    }
+
+    g.connections_refresh_countdown = conn_poll_period(g.ui_page);
 
     match client.fetch_connections() {
         Ok(payload) => {
@@ -2230,9 +2433,10 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
                 String::new()
             };
             g.snapshot.source_detail = format!(
-                "mihomo {} · {} conns{cap_note} · rate={}",
+                "mihomo {} · {} conns{cap_note} · page={} · rate={}",
                 client.base(),
                 g.snapshot.connections.len(),
+                g.ui_page.as_str(),
                 g.snapshot.rate_source.as_str()
             );
             g.snapshot.tick = g.snapshot.tick.wrapping_add(1);
@@ -2741,6 +2945,71 @@ mod tests {
         assert_eq!(STUB_TICK, UI_TICK);
         assert_eq!(LIVE_TICK, UI_TICK);
         assert_eq!(TRAFFIC_FRESH, Duration::from_millis(2500));
+    }
+
+    #[test]
+    fn page_poll_periods_focus_vs_background() {
+        assert_eq!(
+            conn_poll_period(UiPageHint::Connections),
+            CONN_POLL_FOCUS_TICKS
+        );
+        assert_eq!(conn_poll_period(UiPageHint::Home), CONN_POLL_BG_TICKS);
+        assert_eq!(
+            proxy_poll_period(UiPageHint::Proxies),
+            PROXY_POLL_FOCUS_TICKS
+        );
+        assert_eq!(proxy_poll_period(UiPageHint::Rules), PROXY_POLL_BG_TICKS);
+        assert_eq!(rules_poll_period(UiPageHint::Rules), RULES_POLL_FOCUS_TICKS);
+        assert_eq!(rules_poll_period(UiPageHint::Home), RULES_POLL_BG_TICKS);
+        assert_eq!(mode_poll_period(UiPageHint::Home), MODE_POLL_FOCUS_TICKS);
+        assert_eq!(
+            mode_poll_period(UiPageHint::Settings),
+            MODE_POLL_FOCUS_TICKS
+        );
+        assert_eq!(mode_poll_period(UiPageHint::Proxies), MODE_POLL_BG_TICKS);
+        const {
+            assert!(CONN_POLL_BG_TICKS > CONN_POLL_FOCUS_TICKS);
+            assert!(PROXY_POLL_BG_TICKS > PROXY_POLL_FOCUS_TICKS);
+            assert!(RULES_POLL_BG_TICKS > RULES_POLL_FOCUS_TICKS);
+        }
+    }
+
+    #[test]
+    fn set_ui_page_forces_focused_countdown() {
+        let host = Host::with_config(HostConfig::stub_only());
+        {
+            let mut g = host.inner.lock().unwrap();
+            g.connections_refresh_countdown = 9;
+            g.proxy_refresh_countdown = 9;
+            g.rules_refresh_countdown = 9;
+            g.mode_refresh_countdown = 9;
+            g.ui_page = UiPageHint::Home;
+        }
+        host.set_ui_page(UiPageHint::Connections);
+        assert_eq!(host.ui_page(), UiPageHint::Connections);
+        assert_eq!(host.inner.lock().unwrap().connections_refresh_countdown, 0);
+        host.set_ui_page(UiPageHint::Proxies);
+        assert_eq!(host.inner.lock().unwrap().proxy_refresh_countdown, 0);
+        host.set_ui_page(UiPageHint::Rules);
+        assert_eq!(host.inner.lock().unwrap().rules_refresh_countdown, 0);
+        host.set_ui_page(UiPageHint::Settings);
+        assert_eq!(host.inner.lock().unwrap().mode_refresh_countdown, 0);
+    }
+
+    #[test]
+    fn ui_page_hint_parse_roundtrip() {
+        for page in [
+            UiPageHint::Home,
+            UiPageHint::Proxies,
+            UiPageHint::Profiles,
+            UiPageHint::Connections,
+            UiPageHint::Rules,
+            UiPageHint::Logs,
+            UiPageHint::Settings,
+        ] {
+            assert_eq!(UiPageHint::parse(page.as_str()), Some(page));
+        }
+        assert_eq!(UiPageHint::parse("Nope"), None);
     }
 
     /// SPEC §5.4: `/traffic` 突发只反映在最新 rate；每个 Host tick 仅一次 history push。

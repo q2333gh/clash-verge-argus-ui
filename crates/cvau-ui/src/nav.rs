@@ -1,6 +1,7 @@
 //! 导航页枚举（侧栏：Home / Proxies / Connections / Rules / Logs / Settings）。
 
 use crate::i18n::{t, Locale};
+use cvau_host::UiPageHint;
 
 /// 主界面页面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -13,6 +14,20 @@ pub enum Page {
     Rules,
     Logs,
     Settings,
+}
+
+impl From<Page> for UiPageHint {
+    fn from(page: Page) -> Self {
+        match page {
+            Page::Home => UiPageHint::Home,
+            Page::Proxies => UiPageHint::Proxies,
+            Page::Profiles => UiPageHint::Profiles,
+            Page::Connections => UiPageHint::Connections,
+            Page::Rules => UiPageHint::Rules,
+            Page::Logs => UiPageHint::Logs,
+            Page::Settings => UiPageHint::Settings,
+        }
+    }
 }
 
 impl Page {
