@@ -6,10 +6,12 @@
 //! - 路径：Argus **monotone cubic** + 像素距离场 AA（形状语言不变）
 //! - 位图在 eased / phase 实质变化时重建
 
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use cvau_host::RateHistory;
-use gpui::{Image, ImageFormat};
+use gpui::RenderImage;
+use image::{Frame, RgbaImage};
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::motion::{advance_scroll_phase, display_lag_ms, ema_alpha, SAMPLE_INTERVAL_MS};
@@ -116,18 +118,20 @@ fn sample_monotone(ys: &[f32], tangents: &[f32], u: f32) -> f32 {
 
 /// 缓存：目标序列 + 缓动显示序列 + 连续 scroll phase。
 ///
-/// GPUI 以 `Image` 字节 hash 做全局解码缓存；动画每帧新 PNG 若不
-/// [`drain_stale_images`] + `Image::remove_asset` 会无界涨到数 GB。
+/// 热路径：tiny-skia `Pixmap` → GPUI `RenderImage`（BGRA 像素直传），**不** `encode_png`。
+/// `RenderImage::new` 每次新 `ImageId`；旧帧必须 [`drain_stale_images`] + `App::drop_image`
+/// 否则 atlas 仍会无界涨（与 v0.1.19 PNG/`remove_asset` 泄漏同类）。
 #[derive(Debug, Default)]
 pub struct SparklineCache {
     pub last_seq: u64,
     pub up: String,
     pub down: String,
-    pub png: Option<Vec<u8>>,
-    /// 当前帧可复用的 GPUI 图（render 禁止再 `Image::from_bytes`）。
-    image: Option<Arc<Image>>,
-    /// 被替换下来的旧图，交给 UI ticker `remove_asset`。
-    stale_images: Vec<Arc<Image>>,
+    /// 当前帧可复用的 GPUI 已解码图（render 禁止每帧新建）。
+    image: Option<Arc<RenderImage>>,
+    /// 被替换下来的旧图，交给 UI ticker `drop_image`。
+    stale_images: Vec<Arc<RenderImage>>,
+    /// 上一帧 pixmap 内容指纹；相同则复用 Arc，避免无意义 atlas 上传。
+    pixels_hash: Option<u64>,
     pixmap: Option<Pixmap>,
     target_up: Vec<f32>,
     target_down: Vec<f32>,
@@ -145,10 +149,10 @@ impl Clone for SparklineCache {
             last_seq: self.last_seq,
             up: self.up.clone(),
             down: self.down.clone(),
-            png: self.png.clone(),
             image: self.image.clone(),
-            // 不复制 stale：clone 是快照用途，避免双路径重复 remove_asset。
+            // 不复制 stale：clone 是快照用途，避免双路径重复 drop_image。
             stale_images: Vec::new(),
+            pixels_hash: self.pixels_hash,
             pixmap: self.pixmap.as_ref().and_then(|p| {
                 let mut n = Pixmap::new(p.width(), p.height())?;
                 n.data_mut().copy_from_slice(p.data());
@@ -171,18 +175,28 @@ impl SparklineCache {
     }
 
     /// 当前可绘制的 GPUI 图（同一 `Arc` 跨帧复用）。
-    pub fn gpui_image(&self) -> Option<Arc<Image>> {
+    pub fn gpui_image(&self) -> Option<Arc<RenderImage>> {
         self.image.clone()
     }
 
-    /// 取出待驱逐的旧 `Image`（须在有 `App` 时逐个 `remove_asset`）。
-    pub fn drain_stale_images(&mut self) -> Vec<Arc<Image>> {
+    /// 取出待驱逐的旧 `RenderImage`（须在有 `App`/`Window` 时逐个 `drop_image`）。
+    pub fn drain_stale_images(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.stale_images)
     }
 
-    /// 测试 / 诊断：当前缓存的图 id（字节 hash）。
+    /// 测试 / 诊断：当前 `RenderImage` 的 GPUI `ImageId`。
     pub fn gpui_image_id(&self) -> Option<u64> {
-        self.image.as_ref().map(|img| img.id())
+        self.image.as_ref().map(|img| img.id.0 as u64)
+    }
+
+    /// 测试：是否已有可绘制帧（替代旧 `png.is_some()`）。
+    pub fn has_frame(&self) -> bool {
+        self.image.is_some()
+    }
+
+    /// 测试：pixmap 像素指纹（视觉变化检测）。
+    pub fn pixels_hash(&self) -> Option<u64> {
+        self.pixels_hash
     }
 
     fn rates_from(history: &RateHistory) -> (Vec<f32>, Vec<f32>) {
@@ -263,11 +277,11 @@ impl SparklineCache {
         self.target_up = tu;
         self.target_down = td;
 
-        if snap || self.png.is_none() {
+        if snap || self.image.is_none() {
             self.eased_up = self.target_up.clone();
             self.eased_down = self.target_down.clone();
             self.animating = false;
-            self.rebuild_png();
+            self.rebuild_image();
             return true;
         }
         if !seq_changed {
@@ -303,29 +317,26 @@ impl SparklineCache {
         if !moved {
             return false;
         }
-        self.rebuild_png();
+        self.rebuild_image();
         true
     }
 
-    fn rebuild_png(&mut self) {
+    fn rebuild_image(&mut self) {
         self.full_redraw();
-        self.png = self.pixmap.as_ref().and_then(|pm| pm.encode_png().ok());
-        let new_image = self
-            .png
-            .as_ref()
-            .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone())));
-        match (self.image.take(), new_image) {
-            (Some(old), Some(new)) if old.id() == new.id() => {
-                // 同字节 → 同 cache key：保留原 Arc，不进 GPUI 新槽。
-                self.image = Some(old);
-            }
-            (old, new) => {
-                if let Some(old) = old {
-                    self.stale_images.push(old);
-                }
-                self.image = new;
-            }
+        let Some(pm) = self.pixmap.as_ref() else {
+            return;
+        };
+        let hash = hash_bytes(pm.data());
+        if self.pixels_hash == Some(hash) && self.image.is_some() {
+            // 像素未变：复用 Arc，不分配新 ImageId / 不进 stale。
+            return;
         }
+        self.pixels_hash = Some(hash);
+        let new_image = pixmap_to_render_image(pm);
+        if let Some(old) = self.image.take() {
+            self.stale_images.push(old);
+        }
+        self.image = Some(new_image);
     }
 
     fn ensure_pixmap(&mut self) -> &mut Pixmap {
@@ -503,6 +514,31 @@ fn paint_midline(pm: &mut Pixmap) {
     }
 }
 
+fn hash_bytes(data: &[u8]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// tiny-skia 预乘 RGBA → GPUI `RenderImage` 期望的直通 BGRA（对齐 gpui SVG 路径）。
+fn pixmap_to_render_image(pm: &Pixmap) -> Arc<RenderImage> {
+    let w = pm.width();
+    let h = pm.height();
+    let mut data = pm.data().to_vec();
+    for px in data.chunks_exact_mut(4) {
+        // swap_rgba_pa_to_bgra（gpui `color.rs`，非 pub）
+        px.swap(0, 2);
+        if px[3] > 0 {
+            let a = px[3] as f32 / 255.0;
+            px[0] = (px[0] as f32 / a) as u8;
+            px[1] = (px[1] as f32 / a) as u8;
+            px[2] = (px[2] as f32 / a) as u8;
+        }
+    }
+    let buf = RgbaImage::from_raw(w, h, data).expect("sparkline pixmap size");
+    Arc::new(RenderImage::new([Frame::new(buf)]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,14 +552,15 @@ mod tests {
         let mut c = SparklineCache::default();
         assert!(c.sync_ex(&h, true));
         let up1 = c.up.clone();
-        assert!(c.png.is_some());
+        assert!(c.has_frame());
         // same seq：再 sync 仍可 redraw（缓动），但 up 文案不变
         let _ = c.sync_ex(&h, true);
         assert_eq!(c.up, up1);
         h.push(300, 400);
         assert!(c.sync_ex(&h, true));
         assert_ne!(c.up, up1);
-        assert!(c.png.as_ref().map(|p| p.len() > 32).unwrap_or(false));
+        assert!(c.has_frame());
+        assert!(c.pixels_hash().is_some());
     }
 
     #[test]
@@ -532,7 +569,7 @@ mod tests {
         let mut c = SparklineCache::default();
         assert!(c.sync_ex(&h, true));
         assert_eq!(c.up, "·");
-        assert!(c.png.is_some());
+        assert!(c.has_frame());
     }
 
     #[test]
@@ -570,14 +607,14 @@ mod tests {
     }
 
     #[test]
-    fn continuous_path_keeps_png() {
+    fn continuous_path_keeps_frame() {
         let mut h = RateHistory::new();
         let mut c = SparklineCache::default();
         for i in 0..5u64 {
             h.push(1_000 * i, 2_000 * i);
             assert!(c.sync_ex(&h, true));
         }
-        assert!(c.png.is_some());
+        assert!(c.has_frame());
     }
 
     #[test]
@@ -588,11 +625,11 @@ mod tests {
             h.push(100, 100);
             assert!(c.sync_ex(&h, true));
         }
-        let before = c.png.clone();
+        let before = c.pixels_hash();
         h.push(10_000, 10_000);
         assert!(c.sync_ex(&h, true));
-        assert!(c.png.as_ref().map(|p| p.len() > 32).unwrap_or(false));
-        assert_ne!(c.png, before);
+        assert!(c.has_frame());
+        assert_ne!(c.pixels_hash(), before);
     }
 
     #[test]
@@ -732,7 +769,7 @@ mod tests {
         );
     }
 
-    /// 不变量：多次重建后 cache 仅持有 1 份当前 Image；旧图进入 stale 待 remove_asset。
+    /// 不变量：多次重建后 cache 仅持有 1 份当前 RenderImage；旧图进入 stale 待 drop_image。
     #[test]
     fn sparkline_image_arc_single_live_slot() {
         let mut h = RateHistory::new();
@@ -744,7 +781,7 @@ mod tests {
             let _ = c.advance_dt(50.0);
         }
         assert!(c.gpui_image().is_some());
-        assert!(c.png.is_some());
+        assert!(c.has_frame());
         let stale = c.drain_stale_images();
         assert!(
             !stale.is_empty(),
@@ -755,12 +792,24 @@ mod tests {
         assert!(c.drain_stale_images().is_empty());
         assert_eq!(c.gpui_image().iter().count(), 1);
         let id = c.gpui_image_id().expect("image id");
-        // 同内容重建不应再堆 stale
-        let png = c.png.clone();
-        c.rebuild_png();
-        if c.png == png {
-            assert!(c.drain_stale_images().is_empty());
-            assert_eq!(c.gpui_image_id(), Some(id));
-        }
+        let hash = c.pixels_hash();
+        // 同像素重建不应再堆 stale / 换 ImageId
+        c.rebuild_image();
+        assert_eq!(c.pixels_hash(), hash);
+        assert!(c.drain_stale_images().is_empty());
+        assert_eq!(c.gpui_image_id(), Some(id));
+    }
+
+    #[test]
+    fn rebuild_skips_png_encode() {
+        // 回归：热路径不得再持有 / 依赖 PNG 缓冲。
+        let mut h = RateHistory::new();
+        h.push(1_000, 2_000);
+        let mut c = SparklineCache::default();
+        c.sync_ex(&h, true);
+        assert!(c.has_frame());
+        assert!(c.gpui_image().is_some());
+        // 字段级：无 png；仅 RenderImage + pixmap hash
+        assert!(c.pixels_hash().is_some());
     }
 }
