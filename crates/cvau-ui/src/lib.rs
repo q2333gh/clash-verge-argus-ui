@@ -24,14 +24,14 @@ use cvau_host::{
     TickOutcome, UiSnapshot, UI_TICK,
 };
 use gpui::{
-    div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer, Window, WindowBounds,
-    WindowHandle, WindowOptions,
+    canvas, div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
+    Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use i18n::{t, Locale, LocalePref};
 use nav::Page;
 use regions::{RegionKind, RegionLedger};
-use tables::VirtualTableState;
+use tables::{RowWindow, VirtualTableState};
 use theme::{
     control, control_edge, dimension, font_mono, font_sans, font_size, line_height_factor,
     nav_rail_width, radius, Palette, ThemeMode,
@@ -1409,6 +1409,7 @@ impl Desktop {
             .child(
                 div()
                     .id("region-table-body-proxies")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -1434,9 +1435,10 @@ impl Desktop {
                         .into();
                         cx.notify();
                     }))
-                    .children(if total == 0 {
+                    .child(virtual_table_measure(cx, VirtualTableKind::Proxies))
+                    .child(if total == 0 {
                         let loc = self.locale();
-                        vec![empty_table_hint(
+                        empty_table_hint(
                             p,
                             t(loc, "empty.proxies.title"),
                             if self.snapshot.debug_overlay {
@@ -1445,9 +1447,10 @@ impl Desktop {
                                 t(loc, "empty.proxies.hint")
                             },
                         )
-                        .into_any_element()]
+                        .into_any_element()
                     } else {
-                        rows.into_iter()
+                        let row_els = rows
+                            .into_iter()
                             .enumerate()
                             .map(|(i, row)| {
                                 let abs = window.first + i;
@@ -1463,7 +1466,8 @@ impl Desktop {
                                     )
                                     .into_any_element()
                             })
-                            .collect()
+                            .collect();
+                        virtual_table_column(&self.proxy_table, window, row_els).into_any_element()
                     }),
             )
     }
@@ -1517,6 +1521,7 @@ impl Desktop {
             .child(
                 div()
                     .id("region-table-body-connections")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -1540,10 +1545,19 @@ impl Desktop {
                         .into();
                         cx.notify();
                     }))
-                    .children(rows.into_iter().enumerate().map(|(i, row)| {
-                        let abs = window.first + i;
-                        connection_row(abs, &row, p)
-                    })),
+                    .child(virtual_table_measure(cx, VirtualTableKind::Connections))
+                    .child({
+                        let row_els = rows
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                let abs = window.first + i;
+                                connection_row(abs, &row, p).into_any_element()
+                            })
+                            .collect();
+                        virtual_table_column(&self.connection_table, window, row_els)
+                            .into_any_element()
+                    }),
             )
     }
 
@@ -1600,6 +1614,7 @@ impl Desktop {
             .child(
                 div()
                     .id("region-table-body-logs")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -1620,10 +1635,18 @@ impl Desktop {
                         .into();
                         cx.notify();
                     }))
-                    .children(rows.into_iter().enumerate().map(|(i, row)| {
-                        let abs = window.first + i;
-                        log_row(abs, &row, p)
-                    })),
+                    .child(virtual_table_measure(cx, VirtualTableKind::Logs))
+                    .child({
+                        let row_els = rows
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                let abs = window.first + i;
+                                log_row(abs, &row, p).into_any_element()
+                            })
+                            .collect();
+                        virtual_table_column(&self.log_table, window, row_els).into_any_element()
+                    }),
             )
     }
 
@@ -1741,6 +1764,7 @@ impl Desktop {
             .child(
                 div()
                     .id("region-table-body-rules")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -1761,10 +1785,18 @@ impl Desktop {
                         .into();
                         cx.notify();
                     }))
-                    .children(rows.into_iter().enumerate().map(|(i, row)| {
-                        let abs = window.first + i;
-                        rule_row(abs, &row, p)
-                    })),
+                    .child(virtual_table_measure(cx, VirtualTableKind::Rules))
+                    .child({
+                        let row_els = rows
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                let abs = window.first + i;
+                                rule_row(abs, &row, p).into_any_element()
+                            })
+                            .collect();
+                        virtual_table_column(&self.rule_table, window, row_els).into_any_element()
+                    }),
             )
     }
 
@@ -1852,6 +1884,63 @@ fn home_card(title: &str, value: &str, hint: &str, p: Palette) -> impl IntoEleme
                 .child(value.to_string()),
         )
         .child(div().text_xs().text_color(p.ink_3).child(hint.to_string()))
+}
+
+/// 哪张虚拟表：用于视口测高回调。
+#[derive(Clone, Copy)]
+enum VirtualTableKind {
+    Proxies,
+    Connections,
+    Logs,
+    Rules,
+}
+
+/// 绝对铺满的测高 canvas（无命中盒），把 flex 视口高度写回 `VirtualTableState`。
+fn virtual_table_measure(cx: &mut Context<Desktop>, kind: VirtualTableKind) -> impl IntoElement {
+    let weak = cx.weak_entity();
+    canvas(
+        move |bounds, _, app| {
+            let h: f32 = bounds.size.height.into();
+            let Some(entity) = weak.upgrade() else {
+                return;
+            };
+            entity.update(app, |this, _cx| {
+                let (table, total) = match kind {
+                    VirtualTableKind::Proxies => {
+                        (&mut this.proxy_table, this.snapshot.proxies.len())
+                    }
+                    VirtualTableKind::Connections => {
+                        (&mut this.connection_table, this.snapshot.connections.len())
+                    }
+                    VirtualTableKind::Logs => (&mut this.log_table, this.snapshot.logs.len()),
+                    VirtualTableKind::Rules => (&mut this.rule_table, this.snapshot.rules.len()),
+                };
+                let _ = table.sync_viewport_height(h, total);
+            });
+        },
+        |_bounds, (), _window, _app| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// top/bottom spacer + `-scroll_y` 偏移，避免只切片行导致空白缝/窗口错位。
+fn virtual_table_column(
+    table: &VirtualTableState,
+    window: RowWindow,
+    rows: Vec<gpui::AnyElement>,
+) -> impl IntoElement {
+    let top = table.top_spacer_px(window);
+    let bottom = table.bottom_spacer_px(window);
+    let offset = table.content_offset_y();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .mt(px(offset))
+        .child(div().w_full().h(px(top)).flex_none())
+        .children(rows)
+        .child(div().w_full().h(px(bottom)).flex_none())
 }
 
 /// 小控件按钮（h24 · pad-x 8）。
@@ -2331,6 +2420,24 @@ mod tests {
         d.regions.invalidate(RegionKind::TableBody, "scroll");
         assert!(d.regions.count(RegionKind::TableBody) >= 1);
         assert_eq!(d.regions.count(RegionKind::Vitals), vitals);
+    }
+
+    #[test]
+    fn connection_scroll_spacer_matches_fractional_offset() {
+        let host = Host::with_config(HostConfig::stub_only());
+        let mut d = Desktop::new(host);
+        let total = d.snapshot.connections.len().max(30);
+        d.connection_table.sync_viewport_height(120.0, total);
+        d.connection_table.scroll_by(40.0, total); // mid-row when rh=24
+        let w = d.connection_table.window(total);
+        let first_row_y =
+            d.connection_table.content_offset_y() + d.connection_table.top_spacer_px(w);
+        assert!(first_row_y < 0.0);
+        assert!(first_row_y > -d.connection_table.row_height);
+        let span = d.connection_table.top_spacer_px(w)
+            + w.count as f32 * d.connection_table.row_height
+            + d.connection_table.bottom_spacer_px(w);
+        assert!((span - total as f32 * d.connection_table.row_height).abs() < 0.01);
     }
 
     #[test]

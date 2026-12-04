@@ -1,4 +1,4 @@
-//! 虚拟表：行窗口（像素行高驱动）。
+//! 虚拟表：行窗口（像素行高驱动）+ scroll_y spacer / 分数偏移。
 
 /// 表体可见窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +51,43 @@ impl VirtualTableState {
     }
 
     pub fn scroll_by(&mut self, dy: f32, total: usize) {
-        let max_y = (total as f32 * self.row_height - self.viewport_height).max(0.0);
+        let max_y = self.max_scroll_y(total);
         self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
+    }
+
+    pub fn max_scroll_y(&self, total: usize) -> f32 {
+        (total as f32 * self.row_height.max(1.0) - self.viewport_height).max(0.0)
+    }
+
+    /// 整数行已滚出视口的占位高度（`first * row_height`）。
+    pub fn top_spacer_px(&self, window: RowWindow) -> f32 {
+        window.first as f32 * self.row_height.max(1.0)
+    }
+
+    /// 窗口下方未绘制行的占位高度。
+    pub fn bottom_spacer_px(&self, window: RowWindow) -> f32 {
+        window.total.saturating_sub(window.end()) as f32 * self.row_height.max(1.0)
+    }
+
+    /// 整列内容相对视口的 Y 平移（`-scroll_y`）：配合 top/bottom spacer 对齐分数滚动。
+    pub fn content_offset_y(&self) -> f32 {
+        -self.scroll_y
+    }
+
+    /// 同步实测视口高度；有意义变化时返回 true（并夹紧 scroll_y）。
+    pub fn sync_viewport_height(&mut self, height: f32, total: usize) -> bool {
+        if !(height.is_finite() && height > 1.0) {
+            return false;
+        }
+        if (self.viewport_height - height).abs() < 0.5 {
+            return false;
+        }
+        self.viewport_height = height;
+        let max_y = self.max_scroll_y(total);
+        if self.scroll_y > max_y {
+            self.scroll_y = max_y;
+        }
+        true
     }
 }
 
@@ -101,5 +136,37 @@ mod tests {
         assert!((st.scroll_y - max_y).abs() < 0.01);
         st.scroll_by(-10_000.0, 10);
         assert!((st.scroll_y - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn spacers_cover_unpainted_rows() {
+        let st = VirtualTableState {
+            scroll_y: 130.0, // first=5 at rh=24
+            viewport_height: 96.0,
+            ..Default::default()
+        };
+        let w = st.window(40);
+        assert_eq!(w.first, 5);
+        assert!((st.top_spacer_px(w) - 120.0).abs() < 0.01);
+        assert!((st.content_offset_y() - (-130.0)).abs() < 0.01);
+        // first painted row visual Y = offset + top_spacer = -10 (分数偏移)
+        let first_row_y = st.content_offset_y() + st.top_spacer_px(w);
+        assert!((first_row_y - (-10.0)).abs() < 0.01);
+        let bottom = st.bottom_spacer_px(w);
+        let painted = w.count as f32 * st.row_height;
+        assert!((st.top_spacer_px(w) + painted + bottom - 40.0 * st.row_height).abs() < 0.01);
+    }
+
+    #[test]
+    fn sync_viewport_height_clamps_scroll() {
+        let mut st = VirtualTableState {
+            scroll_y: 200.0,
+            ..Default::default()
+        };
+        assert!(st.sync_viewport_height(480.0, 20));
+        assert!((st.viewport_height - 480.0).abs() < 0.01);
+        let max_y = st.max_scroll_y(20);
+        assert!(st.scroll_y <= max_y + 0.01);
+        assert!(!st.sync_viewport_height(480.2, 20)); // <0.5px → no-op
     }
 }
