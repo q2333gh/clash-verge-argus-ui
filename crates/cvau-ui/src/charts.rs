@@ -81,7 +81,10 @@ fn pre_smooth(raw: &[f32]) -> Vec<f32> {
 }
 
 /// 在单位间距样本上按 `u∈[0,1]` 取 monotone Hermite（含 span=1）。
-fn sample_monotone(ys: &[f32], u: f32) -> f32 {
+///
+/// `tangents` 须与 `ys` 等长（[`monotone_tangents`]）；`paint_band` 每带预计算一次，
+/// 避免按像素重复 `O(n)` 切线分配（旧路径约 3×width 次重建）。
+fn sample_monotone(ys: &[f32], tangents: &[f32], u: f32) -> f32 {
     let n = ys.len();
     if n == 0 {
         return 0.0;
@@ -89,6 +92,7 @@ fn sample_monotone(ys: &[f32], u: f32) -> f32 {
     if n == 1 {
         return ys[0];
     }
+    debug_assert_eq!(tangents.len(), n);
     let last = (n - 1) as f32;
     let f = (u.clamp(0.0, 1.0) * last).clamp(0.0, last);
     let i = f.floor() as usize;
@@ -97,11 +101,10 @@ fn sample_monotone(ys: &[f32], u: f32) -> f32 {
     if i == j {
         return ys[i];
     }
-    let tg = monotone_tangents(ys);
     let y0 = ys[i];
     let y1 = ys[j];
-    let m0 = tg[i]; // dy/d(index); span=1 → span*m = m
-    let m1 = tg[j];
+    let m0 = tangents[i]; // dy/d(index); span=1 → span*m = m
+    let m1 = tangents[j];
     let t2 = t * t;
     let t3 = t2 * t;
     let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
@@ -409,6 +412,9 @@ fn paint_band(
         }
     };
 
+    // Once per band — paint samples this hundreds of times per frame.
+    let tangents = monotone_tangents(values);
+
     let curve_y = |x: f32| -> f32 {
         let u = if w <= 1.0 {
             0.0
@@ -417,7 +423,7 @@ fn paint_band(
         };
         // Continuous scroll: sample at u + phase, with Argus lag so newest isn't glued right.
         let sample_u = (u + phase_u - lag_u).clamp(0.0, 1.0);
-        y_at(sample_monotone(values, sample_u))
+        y_at(sample_monotone(values, tangents.as_slice(), sample_u))
     };
 
     let fill_a = 0.20f32;
@@ -539,8 +545,9 @@ mod tests {
     #[test]
     fn sample_monotone_endpoints() {
         let ys = [0.0f32, 1.0, 0.5];
-        assert!((sample_monotone(&ys, 0.0) - 0.0).abs() < 1e-5);
-        assert!((sample_monotone(&ys, 1.0) - 0.5).abs() < 1e-5);
+        let tg = monotone_tangents(&ys);
+        assert!((sample_monotone(&ys, &tg, 0.0) - 0.0).abs() < 1e-5);
+        assert!((sample_monotone(&ys, &tg, 1.0) - 0.5).abs() < 1e-5);
     }
 
     #[test]
@@ -586,7 +593,8 @@ mod tests {
     #[test]
     fn hermite_mid_between_neighbors() {
         let ys = [0.0f32, 1.0];
-        let mid = sample_monotone(&ys, 0.5);
+        let tg = monotone_tangents(&ys);
+        let mid = sample_monotone(&ys, &tg, 0.5);
         assert!(mid > 0.4 && mid < 0.6);
     }
 
@@ -696,7 +704,7 @@ mod tests {
         let t = monotone_tangents(&ys);
         assert!(t[1].abs() < f32::EPSILON);
         // Sampling near the peak with phase offset still uses same tangents.
-        let mid = sample_monotone(&ys, 0.5);
+        let mid = sample_monotone(&ys, &t, 0.5);
         assert!(mid > 0.9, "peak sample {mid}");
     }
 
