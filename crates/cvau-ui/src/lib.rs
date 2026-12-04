@@ -80,6 +80,7 @@ impl Desktop {
         let theme = ThemeMode::parse(&cfg.theme).unwrap_or(ThemeMode::Light);
         let locale_pref = LocalePref::parse(&cfg.locale).unwrap_or_default();
         let mut sparkline = SparklineCache::default();
+        sparkline.sync_palette(Palette::for_mode(theme));
         sparkline.sync_ex(&snapshot.rate_history, true);
         let profiles = cvau_host::list_profiles().unwrap_or_default();
         let show_first_run = should_show_first_run();
@@ -2747,6 +2748,12 @@ mod tests {
         let p = d.palette();
         assert!(p.dark_contrast_ok());
         assert_eq!(d.host.config().theme, "dark");
+        // Dark sparkline 纸底不再停留在浅砂底。
+        assert_eq!(
+            d.sparkline.bg_rgba(),
+            charts::sparkline_surface_for_palette(p).0
+        );
+        assert_ne!(d.sparkline.bg_rgba(), [0xf7, 0xf5, 0xf0, 0xff]);
     }
 
     #[test]

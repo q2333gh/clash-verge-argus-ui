@@ -116,12 +116,29 @@ fn sample_monotone(ys: &[f32], tangents: &[f32], u: f32) -> f32 {
     (h00 * y0 + h10 * m0 + h01 * y1 + h11 * m1).clamp(0.0, 1.0)
 }
 
+/// 浅色图表纸底（历史 sand；非 window-bg，保留曲线区轻微暖调）。
+const LIGHT_CHART_BG: [u8; 4] = [0xf7, 0xf5, 0xf0, 0xff];
+const LIGHT_MIDLINE: [u8; 4] = [0xc8, 0xc4, 0xbc, 0xff];
+/// 深色：对齐 theme.json `window-bg`，避免浅砂底在 Dark Home 露白边。
+const DARK_CHART_BG: [u8; 4] = [0x20, 0x20, 0x20, 0xff];
+const DARK_MIDLINE: [u8; 4] = [0x5c, 0x5c, 0x5c, 0xff];
+
+/// 按调色板亮度选 sparkline 纸底 / 中线（opaque RGBA8）。
+pub fn sparkline_surface_for_palette(p: crate::theme::Palette) -> ([u8; 4], [u8; 4]) {
+    let lum = p.window_bg.r + p.window_bg.g + p.window_bg.b;
+    if lum < 1.5 {
+        (DARK_CHART_BG, DARK_MIDLINE)
+    } else {
+        (LIGHT_CHART_BG, LIGHT_MIDLINE)
+    }
+}
+
 /// 缓存：目标序列 + 缓动显示序列 + 连续 scroll phase。
 ///
 /// 热路径：tiny-skia `Pixmap` → GPUI `RenderImage`（BGRA 像素直传），**不** `encode_png`。
 /// `RenderImage::new` 每次新 `ImageId`；旧帧必须 [`drain_stale_images`] + `App::drop_image`
 /// 否则 atlas 仍会无界涨（与 v0.1.19 PNG/`remove_asset` 泄漏同类）。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SparklineCache {
     pub last_seq: u64,
     pub up: String,
@@ -133,6 +150,9 @@ pub struct SparklineCache {
     /// 上一帧 pixmap 内容指纹；相同则复用 Arc，避免无意义 atlas 上传。
     pixels_hash: Option<u64>,
     pixmap: Option<Pixmap>,
+    /// 图表纸底 / 中线（主题感知；默认浅色 sand）。
+    bg_rgba: [u8; 4],
+    midline_rgba: [u8; 4],
     target_up: Vec<f32>,
     target_down: Vec<f32>,
     eased_up: Vec<f32>,
@@ -141,6 +161,28 @@ pub struct SparklineCache {
     scroll_phase: f64,
     /// 缓动或 scroll 未完成时为 true（供 ticker 继续 `advance_dt`）。
     pub animating: bool,
+}
+
+impl Default for SparklineCache {
+    fn default() -> Self {
+        Self {
+            last_seq: 0,
+            up: String::new(),
+            down: String::new(),
+            image: None,
+            stale_images: Vec::new(),
+            pixels_hash: None,
+            pixmap: None,
+            bg_rgba: LIGHT_CHART_BG,
+            midline_rgba: LIGHT_MIDLINE,
+            target_up: Vec::new(),
+            target_down: Vec::new(),
+            eased_up: Vec::new(),
+            eased_down: Vec::new(),
+            scroll_phase: 0.0,
+            animating: false,
+        }
+    }
 }
 
 impl Clone for SparklineCache {
@@ -158,6 +200,8 @@ impl Clone for SparklineCache {
                 n.data_mut().copy_from_slice(p.data());
                 Some(n)
             }),
+            bg_rgba: self.bg_rgba,
+            midline_rgba: self.midline_rgba,
             target_up: self.target_up.clone(),
             target_down: self.target_down.clone(),
             eased_up: self.eased_up.clone(),
@@ -197,6 +241,28 @@ impl SparklineCache {
     /// 测试：pixmap 像素指纹（视觉变化检测）。
     pub fn pixels_hash(&self) -> Option<u64> {
         self.pixels_hash
+    }
+
+    /// 当前纸底 RGBA8（测试 / 诊断）。
+    pub fn bg_rgba(&self) -> [u8; 4] {
+        self.bg_rgba
+    }
+
+    /// 同步主题纸底 / 中线；有变化则强制重绘并返回 true。
+    pub fn set_surface_colors(&mut self, bg: [u8; 4], midline: [u8; 4]) -> bool {
+        if self.bg_rgba == bg && self.midline_rgba == midline {
+            return false;
+        }
+        self.bg_rgba = bg;
+        self.midline_rgba = midline;
+        self.rebuild_image();
+        true
+    }
+
+    /// 从 [`Palette`] 同步表面色（Dark 用 window-bg，Light 保留 sand）。
+    pub fn sync_palette(&mut self, p: crate::theme::Palette) -> bool {
+        let (bg, mid) = sparkline_surface_for_palette(p);
+        self.set_surface_colors(bg, mid)
     }
 
     fn rates_from(history: &RateHistory) -> (Vec<f32>, Vec<f32>) {
@@ -342,7 +408,8 @@ impl SparklineCache {
     fn ensure_pixmap(&mut self) -> &mut Pixmap {
         if self.pixmap.is_none() {
             let mut pm = Pixmap::new(CHART_W, CHART_H).expect("pixmap");
-            pm.fill(Color::from_rgba8(0xf7, 0xf5, 0xf0, 0xff));
+            let [r, g, b, a] = self.bg_rgba;
+            pm.fill(Color::from_rgba8(r, g, b, a));
             self.pixmap = Some(pm);
         }
         self.pixmap.as_mut().expect("pixmap")
@@ -352,10 +419,13 @@ impl SparklineCache {
         let up = self.eased_up.clone();
         let down = self.eased_down.clone();
         let phase = self.scroll_phase;
+        let bg = self.bg_rgba;
+        let midline = self.midline_rgba;
         let pm = self.ensure_pixmap();
-        pm.fill(Color::from_rgba8(0xf7, 0xf5, 0xf0, 0xff));
+        let [r, g, b, a] = bg;
+        pm.fill(Color::from_rgba8(r, g, b, a));
         if up.is_empty() {
-            paint_midline(pm);
+            paint_midline(pm, midline);
             return;
         }
         let h = CHART_H as f32;
@@ -381,7 +451,7 @@ impl SparklineCache {
             pad,
             phase,
         );
-        paint_midline(pm);
+        paint_midline(pm, midline);
     }
 }
 
@@ -497,10 +567,10 @@ fn blend_premul(dst: &mut tiny_skia::PremultipliedColorU8, rgba: [f32; 4], a: f3
     .unwrap_or(*dst);
 }
 
-fn paint_midline(pm: &mut Pixmap) {
+fn paint_midline(pm: &mut Pixmap, rgba: [u8; 4]) {
     let mid = pm.height() as f32 * 0.5;
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(0xc8, 0xc4, 0xbc, 0xff));
+    paint.set_color(Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]));
     paint.anti_alias = true;
     let mut pb = PathBuilder::new();
     pb.move_to(0.0, mid);
@@ -811,5 +881,26 @@ mod tests {
         assert!(c.gpui_image().is_some());
         // 字段级：无 png；仅 RenderImage + pixmap hash
         assert!(c.pixels_hash().is_some());
+    }
+
+    #[test]
+    fn sparkline_surface_follows_dark_palette() {
+        use crate::theme::Palette;
+        let light = sparkline_surface_for_palette(Palette::light());
+        let dark = sparkline_surface_for_palette(Palette::dark());
+        assert_eq!(light.0, LIGHT_CHART_BG);
+        assert_eq!(dark.0, DARK_CHART_BG);
+        assert_ne!(light.0, dark.0);
+
+        let mut c = SparklineCache::default();
+        assert_eq!(c.bg_rgba(), LIGHT_CHART_BG);
+        assert!(c.sync_palette(Palette::dark()));
+        assert_eq!(c.bg_rgba(), DARK_CHART_BG);
+        // 空历史仍重绘纸底；角像素应贴近 dark bg（中线不在角上）。
+        c.sync_ex(&RateHistory::new(), true);
+        let pm = c.pixmap.as_ref().expect("pixmap after sync");
+        let px = pm.pixel(0, 0).expect("corner");
+        assert_eq!([px.red(), px.green(), px.blue(), px.alpha()], DARK_CHART_BG);
+        assert!(!c.sync_palette(Palette::dark())); // idempotent
     }
 }

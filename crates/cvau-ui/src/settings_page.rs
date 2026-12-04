@@ -710,6 +710,8 @@ impl Desktop {
         if persist {
             let _ = self.host.persist_settings();
         }
+        // Home sparkline 纸底随主题切换（Dark 不再硬编码浅砂底）。
+        let _ = self.sparkline.sync_palette(self.palette());
         self.regions
             .invalidate(crate::regions::RegionKind::Page, "theme");
         self.regions
