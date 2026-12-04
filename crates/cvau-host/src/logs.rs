@@ -1,7 +1,6 @@
 //! Mihomo `/logs` 实时日志（HTTP NDJSON 流 ≡ WS schema）。
 //! stub / 无核心时由 Host 填 stub 行，不启本订阅。
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -10,7 +9,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::util::{consume_ndjson_lines, open_bearer_stream, run_reconnect_loop};
-use crate::{LogRow, LOGS_CAP as CAP};
+use crate::{LogRow, RingBuffer, LOGS_CAP as CAP};
 
 /// `/logs` 单条推送。
 #[derive(Debug, Clone, Deserialize)]
@@ -21,10 +20,19 @@ pub(crate) struct LogPayload {
     pub payload: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct FeedState {
-    lines: VecDeque<LogRow>,
+    lines: RingBuffer<LogRow>,
     seq: u64,
+}
+
+impl Default for FeedState {
+    fn default() -> Self {
+        Self {
+            lines: RingBuffer::with_capacity(CAP),
+            seq: 0,
+        }
+    }
 }
 
 /// 后台订阅 `/logs`；Host 经 [`LogsFeed::drain_into`] 合并进快照。
@@ -54,8 +62,8 @@ impl LogsFeed {
         }
     }
 
-    /// 把新行追加到 `out`（保留既有；总量上限 CAP）。返回是否有新增。
-    pub fn drain_into(&self, out: &mut Vec<LogRow>) -> bool {
+    /// 把新行追加到 `out`（保留既有；总量上限 CAP，满则覆盖最旧）。返回是否有新增。
+    pub fn drain_into(&self, out: &mut RingBuffer<LogRow>) -> bool {
         let Ok(mut g) = self.state.lock() else {
             return false;
         };
@@ -63,13 +71,11 @@ impl LogsFeed {
             return false;
         }
         let mut changed = false;
-        while let Some(row) = g.lines.pop_front() {
+        // Take ownership of pending lines via replace with empty ring.
+        let pending = std::mem::replace(&mut g.lines, RingBuffer::with_capacity(CAP));
+        for row in pending.iter().cloned() {
             out.push(row);
             changed = true;
-        }
-        if out.len() > CAP {
-            let drain = out.len() - CAP;
-            out.drain(0..drain);
         }
         changed
     }
@@ -112,14 +118,11 @@ fn logs_loop(
                         if let Ok(mut g) = state.lock() {
                             g.seq = g.seq.wrapping_add(1);
                             let id = format!("L{}", g.seq);
-                            g.lines.push_back(LogRow {
+                            g.lines.push(LogRow {
                                 id,
                                 level: normalize_level(&p.typ),
                                 message: p.payload,
                             });
-                            while g.lines.len() > CAP {
-                                g.lines.pop_front();
-                            }
                         }
                     }
                 },
@@ -183,14 +186,15 @@ mod tests {
         {
             let mut g = feed.state.lock().unwrap();
             for i in 0..(CAP + 50) {
-                g.lines.push_back(LogRow {
+                g.lines.push(LogRow {
                     id: format!("L{i}"),
                     level: "info".into(),
                     message: "x".into(),
                 });
             }
+            assert_eq!(g.lines.len(), CAP);
         }
-        let mut out = Vec::new();
+        let mut out = RingBuffer::with_capacity(CAP);
         assert!(feed.drain_into(&mut out));
         assert_eq!(out.len(), CAP);
     }
