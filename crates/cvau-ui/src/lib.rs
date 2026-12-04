@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod motion;
 pub mod nav;
 mod profiles_page;
+mod region_panes;
 pub mod regions;
 mod settings_page;
 pub mod tables;
@@ -24,13 +25,17 @@ use cvau_host::{
     TickOutcome, UiPageHint, UiSnapshot, CONNECTIONS_CAP, UI_TICK,
 };
 use gpui::{
-    canvas, div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context,
+    canvas, div, img, prelude::*, px, relative, svg, AnyView, App, Application, Bounds, Context,
     InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, Timer,
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use i18n::{t, Locale, LocalePref};
 use nav::Page;
-use regions::{RegionKind, RegionLedger};
+use region_panes::{
+    nav_cache_style, toolbar_cache_style, vitals_cache_style, NavSync, RegionPanes, ToolbarSync,
+    VitalsSync,
+};
+use regions::{DirtyRegions, RegionKind, RegionLedger};
 use tables::{RowWindow, VirtualTableState};
 use theme::{
     control, control_edge, dimension, font_mono, font_sans, font_size, line_height_factor,
@@ -64,6 +69,8 @@ pub struct Desktop {
     pub show_first_run: bool,
     /// 上一拍测速是否在跑（用于检测完成边沿）。
     delay_was_running: bool,
+    /// Toolbar / Nav / Vitals 缓存子 Entity（`AnyView::cached`）；headless 为 None。
+    region_panes: Option<RegionPanes>,
 }
 
 impl Desktop {
@@ -99,6 +106,115 @@ impl Desktop {
             profiles,
             show_first_run,
             delay_was_running: false,
+            region_panes: None,
+        }
+    }
+
+    /// GPUI 窗口挂载后创建可缓存区域子树（须在 `cx.new` 内调用）。
+    pub fn attach_region_panes(&mut self, cx: &mut Context<Self>) {
+        if self.region_panes.is_some() {
+            return;
+        }
+        let weak = cx.weak_entity();
+        self.region_panes = Some(RegionPanes::mount(weak, cx));
+        self.sync_region_panes(cx);
+        // 首帧：三壳全脏，避免空缓存。
+        self.regions.invalidate_many(
+            &[
+                RegionKind::Toolbar,
+                RegionKind::Navigation,
+                RegionKind::Vitals,
+            ],
+            "attach_panes",
+        );
+    }
+
+    fn sync_region_panes(&mut self, cx: &mut Context<Self>) {
+        let Some(panes) = self.region_panes.as_ref() else {
+            return;
+        };
+        let p = self.palette();
+        let debug = self.snapshot.debug_overlay;
+        let non_live = self.snapshot.active_source.needs_non_live_banner();
+        let live_label = self.snapshot.active_source.live_label();
+        let src_label: SharedString = if debug {
+            format!("{live_label} · click to cycle").into()
+        } else {
+            live_label.to_string().into()
+        };
+        let up: SharedString = Self::format_rate(self.snapshot.up_rate).into();
+        let down: SharedString = Self::format_rate(self.snapshot.down_rate).into();
+        let locale = self.locale();
+        let page = self.page;
+        let theme = self.theme;
+        let mode = self.snapshot.proxy_mode;
+        let tray_min = self.tray.minimized;
+        let traffic_up = self.snapshot.traffic_up;
+        let traffic_down = self.snapshot.traffic_down;
+        let vitals_n = self.regions.count(RegionKind::Vitals);
+        let table_n = self.regions.count(RegionKind::TableBody);
+        let nav_n = self.regions.count(RegionKind::Navigation);
+        let src: SharedString = self.snapshot.active_source.as_str().into();
+        let rate_src: SharedString = self.snapshot.rate_source.as_str().into();
+
+        panes.toolbar.update(cx, |pane, _| {
+            pane.sync(ToolbarSync {
+                p,
+                debug,
+                non_live,
+                src_label,
+                current_mode: mode,
+                tray_minimized: tray_min,
+                theme,
+            });
+        });
+        panes.nav.update(cx, |pane, _| {
+            pane.sync(NavSync {
+                p,
+                current: page,
+                debug,
+                locale,
+                up: up.clone(),
+                down: down.clone(),
+            });
+        });
+        panes.vitals.update(cx, |pane, _| {
+            pane.sync(VitalsSync {
+                p,
+                up,
+                down,
+                traffic_up,
+                traffic_down,
+                debug,
+                vitals_n,
+                table_n,
+                nav_n,
+                src,
+                rate_src,
+            });
+        });
+    }
+
+    /// 同步缓存壳 → `take_dirty` → 只 notify 脏子 Entity + Desktop 根。
+    pub fn notify_paint(&mut self, cx: &mut Context<Self>) {
+        self.sync_region_panes(cx);
+        let dirty = self.regions.take_dirty();
+        self.notify_dirty_panes(dirty, cx);
+        cx.notify();
+    }
+
+    fn notify_dirty_panes(&self, dirty: DirtyRegions, cx: &mut Context<Self>) {
+        let Some(panes) = self.region_panes.as_ref() else {
+            return;
+        };
+        if dirty.toolbar {
+            panes.toolbar.update(cx, |_, cx| cx.notify());
+        }
+        if dirty.navigation {
+            panes.nav.update(cx, |_, cx| cx.notify());
+        }
+        if dirty.vitals {
+            panes.vitals.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -609,6 +725,30 @@ impl Render for Desktop {
         let page = self.page;
         let show_first_run = self.show_first_run;
 
+        // Toolbar / Nav / Vitals：`AnyView::cached` — 未 dirty 的子 Entity 跳过 render/layout。
+        // Page / Status / banner：仍挂在根上全量重建（见 region_panes / internal 天花板）。
+        let toolbar = if let Some(panes) = self.region_panes.as_ref() {
+            AnyView::from(panes.toolbar.clone())
+                .cached(toolbar_cache_style())
+                .into_any_element()
+        } else {
+            self.render_toolbar(p, cx).into_any_element()
+        };
+        let nav = if let Some(panes) = self.region_panes.as_ref() {
+            AnyView::from(panes.nav.clone())
+                .cached(nav_cache_style())
+                .into_any_element()
+        } else {
+            self.render_nav(p, cx).into_any_element()
+        };
+        let vitals = if let Some(panes) = self.region_panes.as_ref() {
+            AnyView::from(panes.vitals.clone())
+                .cached(vitals_cache_style())
+                .into_any_element()
+        } else {
+            self.render_vitals(p).into_any_element()
+        };
+
         div()
             .id("cvau-root")
             .relative()
@@ -620,28 +760,23 @@ impl Render for Desktop {
             .font_family(font_sans())
             .text_size(px(font_size()))
             .line_height(relative(line_height_factor()))
-            .child(self.render_toolbar(p, cx))
+            .child(toolbar)
             .when(
                 self.snapshot.active_source.needs_non_live_banner()
                     || self.snapshot.fetch_err_hint().is_some(),
                 |el| el.child(self.render_data_signal_banner(p)),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_nav(p, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .child(self.render_vitals(p))
-                            .child(self.render_page(p, page, cx)),
-                    ),
+                div().flex().flex_1().min_h_0().child(nav).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(vitals)
+                        .child(self.render_page(p, page, cx)),
+                ),
             )
             .child(self.render_status(p))
             .when(show_first_run, |el| {
@@ -1551,7 +1686,7 @@ impl Desktop {
                         } else {
                             "已滚动代理列表".into()
                         };
-                        cx.notify();
+                        this.notify_paint(cx);
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Proxies))
                     .child(if total == 0 {
@@ -1579,7 +1714,7 @@ impl Desktop {
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
                                             this.select_proxy_row(&group, &name);
-                                            cx.notify();
+                                            this.notify_paint(cx);
                                         }),
                                     )
                                     .into_any_element()
@@ -1673,7 +1808,7 @@ impl Desktop {
                             &this.regions,
                             " (scroll ≠ traffic)",
                         );
-                        cx.notify();
+                        this.notify_paint(cx);
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Connections))
                     .child({
@@ -1750,7 +1885,7 @@ impl Desktop {
                         this.log_table.scroll_by(dy, this.snapshot.logs.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
                         this.status = scroll_region_status("logs", &this.regions, "");
-                        cx.notify();
+                        this.notify_paint(cx);
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Logs))
                     .child({
@@ -1888,7 +2023,7 @@ impl Desktop {
                         this.rule_table.scroll_by(dy, this.snapshot.rules.len());
                         this.regions.invalidate(RegionKind::TableBody, "scroll");
                         this.status = scroll_region_status("rules", &this.regions, "");
-                        cx.notify();
+                        this.notify_paint(cx);
                     }))
                     .child(virtual_table_measure(cx, VirtualTableKind::Rules))
                     .child({
@@ -2108,7 +2243,7 @@ pub(crate) fn fluent_btn(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
                 on_click(this, cx);
-                cx.notify();
+                this.notify_paint(cx);
             }),
         )
 }
@@ -2396,14 +2531,17 @@ pub fn run_gpui_app(host: Host) {
                     move |window, cx| {
                         // Argus ProductSurface：rem = layout.unit（16）。
                         window.set_rem_size(dimension("unit"));
-                        let mut desktop = Desktop::new(host.clone());
-                        if let Some(hwnd) = hwnd_from_window(window) {
-                            desktop.tray.set_hwnd(hwnd);
-                        }
-                        desktop.tray.try_attach_system_tray();
-                        let _ = cvau_host::ensure_profiles_dir();
-                        desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
-                        let entity = cx.new(|_cx| desktop);
+                        let entity = cx.new(|cx| {
+                            let mut desktop = Desktop::new(host.clone());
+                            if let Some(hwnd) = hwnd_from_window(window) {
+                                desktop.tray.set_hwnd(hwnd);
+                            }
+                            desktop.tray.try_attach_system_tray();
+                            let _ = cvau_host::ensure_profiles_dir();
+                            desktop.profiles = cvau_host::list_profiles().unwrap_or_default();
+                            desktop.attach_region_panes(cx);
+                            desktop
+                        });
                         // 标题栏关闭 → 隐藏到托盘（不销毁窗口）；托盘「退出」仍 quit。
                         window.on_window_should_close(cx, {
                             let entity = entity.clone();
@@ -2441,24 +2579,28 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                     if desktop.tray.exit_requested {
                         return;
                     }
-                    let mut dirty = false;
+                    let mut host_frame = false;
+                    let mut spark_frame = false;
                     if since_host >= UI_TICK {
                         since_host -= UI_TICK;
                         let outcome = desktop.apply_host_tick();
-                        // P0-B：仅在按因失效或 sparkline 已因新采样变脏时 notify。
-                        if outcome.any_dirty() || desktop.sparkline.animating {
-                            dirty = true;
+                        // P0-B + P1：按因 dirty → 只 notify 脏缓存壳；sparkline 动画可单独刷根。
+                        if outcome.any_dirty() || desktop.regions.any_dirty() {
+                            host_frame = true;
                         }
                     }
                     // Host tick 与中间帧共用同一 advance_dt 律（不再互斥跳过 ease）。
                     if desktop.sparkline.advance_dt(dt_ms) {
-                        dirty = true;
+                        spark_frame = true;
                     }
                     // 驱逐旧 sparkline atlas 纹理（RenderImage 直传，无 Image 解码 asset 槽）。
                     for stale in desktop.sparkline.drain_stale_images() {
                         cx.drop_image(stale, Some(win));
                     }
-                    if dirty {
+                    if host_frame {
+                        desktop.notify_paint(cx);
+                    } else if spark_frame {
+                        // 仅曲线帧：不 take_dirty / 不碰壳 Entity → Toolbar/Nav/Vitals cache hit。
                         cx.notify();
                     }
                 })
