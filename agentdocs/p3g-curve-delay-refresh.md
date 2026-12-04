@@ -28,7 +28,8 @@
 
 - 输入仍为 `UiSnapshot.rate_history`（Host tick `push`）
 - `SparklineCache::sync`：仅 `sample_seq` 变化重建
-- PNG → `gpui::img(Image::from_bytes(Png, …))`
+- 位图 → `RenderImage`（BGRA 直传）→ `gpui::img`；**不** `encode_png`（v0.1.26）
+- 旧帧：`drain_stale_images` + `App::drop_image`（保留 Arc 单槽）
 - **忌**每帧重算 path
 
 ## 测速约定

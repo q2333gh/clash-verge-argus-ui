@@ -1267,8 +1267,8 @@ impl Desktop {
             )
     }
 
-    /// Argus 取向迷你曲线：采样缓冲 + tiny-skia 连续 polyline/area（采样才重绘）。
-    /// 使用 `SparklineCache::gpui_image` 复用 Arc，禁止每帧 `Image::from_bytes`（GPUI 全局解码缓存泄漏）。
+    /// Argus 取向迷你曲线：采样缓冲 + tiny-skia → `RenderImage`（无 PNG encode）。
+    /// 使用 `SparklineCache::gpui_image` 复用 Arc；旧帧经 ticker `drop_image` 驱逐。
     fn render_mini_traffic_chart(&self, p: Palette) -> impl IntoElement {
         let debug = self.snapshot.debug_overlay;
         let chart_img = self.sparkline.gpui_image().map(|image| {
@@ -2454,12 +2454,9 @@ fn spawn_traffic_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                     if desktop.sparkline.advance_dt(dt_ms) {
                         dirty = true;
                     }
-                    // 驱逐旧 sparkline：asset 槽 + 窗口 atlas 纹理（仅 remove_asset 会漏 GPU）。
+                    // 驱逐旧 sparkline atlas 纹理（RenderImage 直传，无 Image 解码 asset 槽）。
                     for stale in desktop.sparkline.drain_stale_images() {
-                        if let Some(rendered) = stale.clone().get_render_image(win, cx) {
-                            cx.drop_image(rendered, Some(win));
-                        }
-                        stale.remove_asset(cx);
+                        cx.drop_image(stale, Some(win));
                     }
                     if dirty {
                         cx.notify();
