@@ -55,8 +55,22 @@ impl ActiveSource {
         }
     }
 
+    /// UI chip / banner：明确非 live，避免 stub 列表被当成真 Mihomo 数据。
+    pub fn live_label(self) -> &'static str {
+        match self {
+            Self::Mihomo => "LIVE",
+            Self::Stub => "STUB · demo",
+            Self::FallbackStub => "OFFLINE · stub",
+        }
+    }
+
     pub fn is_stub(self) -> bool {
         matches!(self, Self::Stub | Self::FallbackStub)
+    }
+
+    /// Auto 掉线回退：必须高亮，不能 silently 像 live。
+    pub fn needs_non_live_banner(self) -> bool {
+        matches!(self, Self::FallbackStub | Self::Stub)
     }
 }
 
@@ -355,6 +369,11 @@ mod tests {
         assert!(ActiveSource::Stub.is_stub());
         assert!(ActiveSource::FallbackStub.is_stub());
         assert!(!ActiveSource::Mihomo.is_stub());
+        assert_eq!(ActiveSource::Mihomo.live_label(), "LIVE");
+        assert_eq!(ActiveSource::Stub.live_label(), "STUB · demo");
+        assert_eq!(ActiveSource::FallbackStub.live_label(), "OFFLINE · stub");
+        assert!(ActiveSource::FallbackStub.needs_non_live_banner());
+        assert!(!ActiveSource::Mihomo.needs_non_live_banner());
     }
 
     #[test]

@@ -275,6 +275,22 @@ pub struct UiSnapshot {
     pub source_detail: String,
     /// 兼容旧字段：`active_source.is_stub()`。
     pub stub: bool,
+    /// `/connections` 原始条数（截断前）；stub 时等于展示行数。
+    pub connections_total: usize,
+    /// 是否因 [`CONNECTIONS_CAP`] 截断。
+    pub connections_capped: bool,
+    /// 最近一次叶节点测速是否因 [`DELAY_TEST_LEAF_CAP`] 截断。
+    pub delay_leaf_capped: bool,
+    /// 叶测速候选总数（截断前）。
+    pub delay_leaf_total: u32,
+    /// 叶测速实际执行数（截断后）。
+    pub delay_leaf_tested: u32,
+    /// `GET /proxies` 最近失败文案；`None` = 成功或未拉。
+    pub proxies_fetch_err: Option<String>,
+    /// `GET /rules` 最近失败文案。
+    pub rules_fetch_err: Option<String>,
+    /// `GET /configs`（mode/TUN）最近失败文案。
+    pub mode_fetch_err: Option<String>,
     pub tick: u64,
 }
 
@@ -319,11 +335,15 @@ pub struct DelayTestProgress {
     pub message: String,
     /// 用户请求取消（跑完/中止后仍可能短暂为 true，直到下次 start 清零）。
     pub cancel_requested: bool,
+    /// 叶节点因 [`DELAY_TEST_LEAF_CAP`] 截断。
+    pub leaf_capped: bool,
+    pub leaf_total: u32,
+    pub leaf_tested: u32,
 }
 
 impl DelayTestProgress {
     pub fn label(&self) -> String {
-        if self.running {
+        let base = if self.running {
             if self.total > 0 {
                 format!("测速中 {}/{} · {}", self.done, self.total, self.message)
             } else {
@@ -333,6 +353,11 @@ impl DelayTestProgress {
             String::new()
         } else {
             self.message.clone()
+        };
+        if self.leaf_capped && !base.is_empty() {
+            format!("{base} · 叶截断 {}/{}", self.leaf_tested, self.leaf_total)
+        } else {
+            base
         }
     }
 }
@@ -374,10 +399,37 @@ impl UiSnapshot {
             configured_source: DataSourceKind::Stub,
             source_detail: "stub".into(),
             stub: true,
+            connections_total: 0,
+            connections_capped: false,
+            delay_leaf_capped: false,
+            delay_leaf_total: 0,
+            delay_leaf_tested: 0,
+            proxies_fetch_err: None,
+            rules_fetch_err: None,
+            mode_fetch_err: None,
             tick: 0,
         };
         fill_stub_lists(&mut s);
         s
+    }
+
+    /// 紧凑 API 故障串（状态条 / 页眉）。
+    pub fn fetch_err_hint(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(e) = &self.proxies_fetch_err {
+            parts.push(e.clone());
+        }
+        if let Some(e) = &self.rules_fetch_err {
+            parts.push(e.clone());
+        }
+        if let Some(e) = &self.mode_fetch_err {
+            parts.push(e.clone());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(" · "))
+        }
     }
 }
 
@@ -385,10 +437,15 @@ fn fill_stub_lists(snap: &mut UiSnapshot) {
     snap.proxies = Arc::new(stub_proxies(48));
     snap.providers = Arc::new(stub_providers());
     snap.connections = Arc::new(stub_connections(64));
+    snap.connections_total = snap.connections.len();
+    snap.connections_capped = false;
     let mut logs = RingBuffer::with_capacity(LOGS_CAP);
     logs.replace_from_iter(stub_logs(80));
     snap.logs = Arc::new(logs);
     snap.rules = Arc::new(stub_rules(40));
+    snap.proxies_fetch_err = None;
+    snap.rules_fetch_err = None;
+    snap.mode_fetch_err = None;
 }
 
 fn ensure_stub_lists(snap: &mut UiSnapshot) {
@@ -516,7 +573,10 @@ fn stub_rules(n: usize) -> Vec<RuleRow> {
         .collect()
 }
 
-fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
+/// 映射连接表；返回 (rows, raw_total, capped)。
+fn map_connections(payload: &ConnectionsPayload) -> (Vec<ConnectionRow>, usize, bool) {
+    let raw_total = payload.connections.len();
+    let capped = raw_total > CONNECTIONS_CAP;
     let mut rows: Vec<ConnectionRow> = payload
         .connections
         .iter()
@@ -576,7 +636,7 @@ fn map_connections(payload: &ConnectionsPayload) -> Vec<ConnectionRow> {
         .collect();
     debug_assert!(rows.len() <= CONNECTIONS_CAP);
     rows.truncate(CONNECTIONS_CAP);
-    rows
+    (rows, raw_total, capped)
 }
 
 /// 宿主：持有快照；P1 支持 Mihomo REST / stub / auto-fallback。
@@ -1224,6 +1284,9 @@ impl Host {
                 total,
                 message: format!("并行≤{DELAY_TEST_PARALLEL}"),
                 cancel_requested: false,
+                leaf_capped: false,
+                leaf_total: 0,
+                leaf_tested: 0,
             };
         }
 
@@ -1284,6 +1347,9 @@ impl Host {
                 total,
                 message: "sync".into(),
                 cancel_requested: false,
+                leaf_capped: false,
+                leaf_total: 0,
+                leaf_tested: 0,
             };
         }
         let result = run_delay_test(
@@ -1322,6 +1388,9 @@ impl Host {
             n += 1;
         }
         let msg = format!("测速完成 (stub) · {n} 行");
+        g.snapshot.delay_leaf_capped = false;
+        g.snapshot.delay_leaf_total = n;
+        g.snapshot.delay_leaf_tested = n;
         g.set_notice(true, msg.clone());
         if let Ok(mut p) = g.delay_progress.lock() {
             *p = DelayTestProgress {
@@ -1330,6 +1399,9 @@ impl Host {
                 total: n,
                 message: msg.clone(),
                 cancel_requested: false,
+                leaf_capped: false,
+                leaf_total: n,
+                leaf_tested: n,
             };
         }
         Ok(msg)
@@ -1568,6 +1640,9 @@ struct DelayTestResult {
     leaf_ok: u32,
     leaf_fail: u32,
     cancelled: bool,
+    leaf_capped: bool,
+    leaf_total: u32,
+    leaf_tested: u32,
 }
 
 fn set_delay_progress(
@@ -1631,13 +1706,27 @@ fn run_delay_test(
     let mut leaf_ok = 0u32;
     let mut leaf_fail = 0u32;
     let parallel = parallel.max(1);
+    let mut leaf_capped = false;
+    let mut leaf_total = 0u32;
+    let mut leaf_tested = 0u32;
 
     if !cancelled {
-        let missing: Vec<String> = names
+        let missing_all: Vec<String> = names
             .into_iter()
             .filter(|n| !delay_map.contains_key(n))
-            .take(DELAY_TEST_LEAF_CAP)
             .collect();
+        leaf_total = missing_all.len() as u32;
+        leaf_capped = missing_all.len() > DELAY_TEST_LEAF_CAP;
+        let missing: Vec<String> = missing_all.into_iter().take(DELAY_TEST_LEAF_CAP).collect();
+        leaf_tested = missing.len() as u32;
+        set_delay_progress(progress, |p| {
+            p.leaf_capped = leaf_capped;
+            p.leaf_total = leaf_total;
+            p.leaf_tested = leaf_tested;
+            if leaf_capped {
+                p.message = format!("叶截断 {leaf_tested}/{leaf_total}");
+            }
+        });
 
         for chunk in missing.chunks(parallel) {
             if delay_cancel_requested(cancel) {
@@ -1671,6 +1760,8 @@ fn run_delay_test(
                     p.done = done;
                     p.message = if delay_cancel_requested(cancel) {
                         "取消中…".into()
+                    } else if leaf_capped {
+                        format!("leaf parallel≤{parallel} · 叶截断 {leaf_tested}/{leaf_total}")
                     } else {
                         format!("leaf parallel≤{parallel}")
                     };
@@ -1693,6 +1784,9 @@ fn run_delay_test(
         leaf_ok,
         leaf_fail,
         cancelled,
+        leaf_capped,
+        leaf_total,
+        leaf_tested,
     }
 }
 
@@ -1707,12 +1801,15 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
             }
         }
         g.proxy_refresh_countdown = 0;
+        g.snapshot.delay_leaf_capped = result.leaf_capped;
+        g.snapshot.delay_leaf_total = result.leaf_total;
+        g.snapshot.delay_leaf_tested = result.leaf_tested;
         let verb = if result.cancelled {
             "测速已取消"
         } else {
             "测速完成"
         };
-        let msg = format!(
+        let mut msg = format!(
             "{verb} · 写入 {applied} · group ok/fail={}/{} · leaf ok/fail={}/{} · 并行≤{}",
             result.group_ok,
             result.group_fail,
@@ -1720,6 +1817,12 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
             result.leaf_fail,
             DELAY_TEST_PARALLEL
         );
+        if result.leaf_capped {
+            msg.push_str(&format!(
+                " · 叶截断 {}/{}",
+                result.leaf_tested, result.leaf_total
+            ));
+        }
         // 取消是用户意图，不当错误；无结果的完成仍标失败色。
         let ok = result.cancelled || applied > 0;
         g.set_notice(ok, msg.clone());
@@ -1734,6 +1837,9 @@ fn apply_delay_results(host: &Host, result: DelayTestResult) {
             total,
             message: msg,
             cancel_requested: result.cancelled,
+            leaf_capped: result.leaf_capped,
+            leaf_total: result.leaf_total,
+            leaf_tested: result.leaf_tested,
         };
     }
 }
@@ -1795,6 +1901,12 @@ fn tick_stub(g: &mut HostInner) -> TickOutcome {
     g.last_sample = Instant::now();
 
     ensure_stub_lists(&mut g.snapshot);
+    g.snapshot.connections_total = g.snapshot.connections.len();
+    g.snapshot.connections_capped = false;
+    // stub / fallback 路径：fetch err 不适用，清掉以免误报。
+    g.snapshot.proxies_fetch_err = None;
+    g.snapshot.rules_fetch_err = None;
+    g.snapshot.mode_fetch_err = None;
 
     let t = g.snapshot.tick;
     for (i, row) in Arc::make_mut(&mut g.snapshot.proxies)
@@ -1896,35 +2008,29 @@ fn refresh_rules_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
         g.rules_refresh_countdown = 8; // ~4s @ 500ms tick
         match client.fetch_rules() {
             Ok(payload) => {
+                g.snapshot.rules_fetch_err = None;
                 let new_rows = map_rules(&payload);
                 if new_rows.is_empty() {
-                    if g.snapshot.rules.is_empty() {
-                        g.snapshot.rules = Arc::new(stub_rules(40));
-                        return true;
+                    // live 空表保持空，勿用 stub 伪装成 Mihomo 规则。
+                    let changed = !g.snapshot.rules.is_empty();
+                    if changed {
+                        g.snapshot.rules = Arc::new(Vec::new());
                     }
-                    return false;
+                    return changed;
                 }
                 let changed = g.snapshot.rules.as_ref() != &new_rows;
                 g.snapshot.rules = Arc::new(new_rows);
                 changed
             }
-            Err(_) => {
-                if g.snapshot.rules.is_empty() {
-                    g.snapshot.rules = Arc::new(stub_rules(40));
-                    true
-                } else {
-                    false
-                }
+            Err(e) => {
+                g.snapshot.rules_fetch_err = Some(short_err("rules", &e));
+                // keep-last；不注入 stub。
+                false
             }
         }
     } else {
         g.rules_refresh_countdown = g.rules_refresh_countdown.saturating_sub(1);
-        if g.snapshot.rules.is_empty() {
-            g.snapshot.rules = Arc::new(stub_rules(40));
-            true
-        } else {
-            false
-        }
+        false
     }
 }
 
@@ -1941,6 +2047,7 @@ fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
         g.mode_refresh_countdown = 10; // ~5s
         match client.fetch_configs() {
             Ok(cfg) => {
+                g.snapshot.mode_fetch_err = None;
                 let mode = ProxyMode::parse(&cfg.mode).unwrap_or(ProxyMode::Rule);
                 let tun = cfg.tun.enable;
                 let changed = g.snapshot.proxy_mode != mode || g.snapshot.tun_enable != tun;
@@ -1948,7 +2055,10 @@ fn refresh_mode_if_due(g: &mut HostInner, client: &MihomoClient) -> bool {
                 g.snapshot.tun_enable = tun;
                 changed
             }
-            Err(_) => false,
+            Err(e) => {
+                g.snapshot.mode_fetch_err = Some(short_err("mode", &e));
+                false
+            }
         }
     } else {
         g.mode_refresh_countdown = g.mode_refresh_countdown.saturating_sub(1);
@@ -1965,10 +2075,12 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
         g.proxy_refresh_countdown = 4; // ~2s @ 500ms tick
         match client.fetch_proxies() {
             Ok(payload) => {
+                g.snapshot.proxies_fetch_err = None;
                 let new_rows = map_proxies(&payload);
                 if new_rows.is_empty() {
-                    if g.snapshot.proxies.is_empty() {
-                        g.snapshot.proxies = Arc::new(stub_proxies(48));
+                    // live 空表保持空，勿 stub 伪装。
+                    if !g.snapshot.proxies.is_empty() {
+                        g.snapshot.proxies = Arc::new(Vec::new());
                         structure = true;
                     }
                     values = true;
@@ -1981,29 +2093,26 @@ fn refresh_proxies_if_due(g: &mut HostInner, client: &MihomoClient) -> (bool, bo
                     g.snapshot.proxies = Arc::new(new_rows);
                 }
             }
-            Err(_) => {
-                if g.snapshot.proxies.is_empty() {
-                    g.snapshot.proxies = Arc::new(stub_proxies(48));
-                    structure = true;
-                    values = true;
-                }
+            Err(e) => {
+                g.snapshot.proxies_fetch_err = Some(short_err("proxies", &e));
+                // keep-last；不注入 stub。
             }
         }
         providers_changed = refresh_providers_now(g, client);
     } else {
         g.proxy_refresh_countdown = g.proxy_refresh_countdown.saturating_sub(1);
-        // 非刷新 tick：若已有真列表则不动；空则 stub
-        if g.snapshot.proxies.is_empty() {
-            g.snapshot.proxies = Arc::new(stub_proxies(48));
-            structure = true;
-            values = true;
-        }
-        if g.snapshot.providers.is_empty() {
-            g.snapshot.providers = Arc::new(stub_providers());
-            providers_changed = true;
-        }
     }
     (values, structure, providers_changed)
+}
+
+fn short_err(tag: &str, e: &impl std::fmt::Display) -> String {
+    let s = e.to_string();
+    let trimmed = if s.len() > 96 {
+        format!("{}…", &s[..93])
+    } else {
+        s
+    };
+    format!("{tag}: {trimmed}")
 }
 
 fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
@@ -2036,8 +2145,8 @@ fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
                 .collect();
             let changed = prev != next;
             if new_rows.is_empty() {
-                if g.snapshot.providers.is_empty() {
-                    g.snapshot.providers = Arc::new(stub_providers());
+                if !g.snapshot.providers.is_empty() {
+                    g.snapshot.providers = Arc::new(Vec::new());
                     return true;
                 }
                 return changed;
@@ -2045,13 +2154,18 @@ fn refresh_providers_now(g: &mut HostInner, client: &MihomoClient) -> bool {
             g.snapshot.providers = Arc::new(new_rows);
             changed
         }
-        Err(_) => {
-            if g.snapshot.providers.is_empty() {
-                g.snapshot.providers = Arc::new(stub_providers());
-                true
-            } else {
-                false
+        Err(e) => {
+            // providers 失败并入 proxies 状态串（无单独 banner）。
+            let msg = short_err("providers", &e);
+            match &mut g.snapshot.proxies_fetch_err {
+                Some(existing) if !existing.contains("providers:") => {
+                    existing.push_str(" · ");
+                    existing.push_str(&msg);
+                }
+                None => g.snapshot.proxies_fetch_err = Some(msg),
+                _ => {}
             }
+            false
         }
     }
 }
@@ -2073,10 +2187,12 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
     match client.fetch_connections() {
         Ok(payload) => {
             g.fail_streak = 0;
-            let new_rows = map_connections(&payload);
+            let (new_rows, raw_total, capped) = map_connections(&payload);
             let structure_changed =
                 connections_structure_changed(g.snapshot.connections.as_ref(), &new_rows);
-            let connections_values_changed = g.snapshot.connections.as_ref() != &new_rows;
+            let connections_values_changed = g.snapshot.connections.as_ref() != &new_rows
+                || g.snapshot.connections_total != raw_total
+                || g.snapshot.connections_capped != capped;
 
             let prev_traffic = (
                 g.snapshot.up_rate,
@@ -2101,13 +2217,20 @@ fn tick_mihomo(g: &mut HostInner) -> TickOutcome {
             if connections_values_changed {
                 g.snapshot.connections = Arc::new(new_rows);
             }
+            g.snapshot.connections_total = raw_total;
+            g.snapshot.connections_capped = capped;
             g.snapshot.active_source = ActiveSource::Mihomo;
             g.snapshot.stub = false;
             g.snapshot.home_show_cards = g.config.home_show_cards;
             g.snapshot.debug_overlay = g.config.debug_overlay;
             g.snapshot.system_proxy = g.config.system_proxy;
+            let cap_note = if capped {
+                format!(" · capped {CONNECTIONS_CAP}/{raw_total}")
+            } else {
+                String::new()
+            };
             g.snapshot.source_detail = format!(
-                "mihomo {} · {} conns · rate={}",
+                "mihomo {} · {} conns{cap_note} · rate={}",
                 client.base(),
                 g.snapshot.connections.len(),
                 g.snapshot.rate_source.as_str()
@@ -2391,8 +2514,10 @@ mod tests {
                 rule_payload: String::new(),
             });
         }
-        let rows = map_connections(&payload);
+        let (rows, raw_total, capped) = map_connections(&payload);
         assert_eq!(rows.len(), CONNECTIONS_CAP);
+        assert_eq!(raw_total, CONNECTIONS_CAP + 80);
+        assert!(capped);
         assert_eq!(rows[0].id, "c0");
         assert_eq!(
             rows[CONNECTIONS_CAP - 1].id,
@@ -2493,6 +2618,9 @@ mod tests {
                 leaf_ok: 1,
                 leaf_fail: 0,
                 cancelled: true,
+                leaf_capped: false,
+                leaf_total: 1,
+                leaf_tested: 1,
             },
         );
         let p = host.delay_test_progress();
@@ -2677,8 +2805,10 @@ mod tests {
             }]
         }"#;
         let p: ConnectionsPayload = serde_json::from_str(raw).unwrap();
-        let rows = map_connections(&p);
+        let (rows, raw_total, capped) = map_connections(&p);
         assert_eq!(rows.len(), 1);
+        assert_eq!(raw_total, 1);
+        assert!(!capped);
         assert_eq!(rows[0].host, "—");
         assert_eq!(rows[0].source, "—");
         assert_eq!(rows[0].chain, "—");

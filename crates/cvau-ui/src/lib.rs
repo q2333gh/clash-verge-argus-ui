@@ -21,7 +21,7 @@ use assets::Assets;
 use charts::{SparklineCache, CHART_H, CHART_W};
 use cvau_host::{
     open_settings_in_editor, should_show_first_run, DataSourceKind, Host, ProfileRow, ProxyMode,
-    TickOutcome, UiSnapshot, UI_TICK,
+    TickOutcome, UiSnapshot, CONNECTIONS_CAP, UI_TICK,
 };
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, App, Application, Bounds, Context,
@@ -515,22 +515,51 @@ impl Desktop {
                 return outcome;
             }
         }
-        self.status_error = false;
-        self.status = format!(
-            "tick #{} · {} · mode={} | ↑{} ↓{} B/s · {} conns · {} logs · {} rules | vitals={} table={} nav={}",
+        // 非 live / 截断 / API err：钉状态条（失败 toast 优先，见上）。
+        if let Some(hint) = self.snapshot.fetch_err_hint() {
+            self.status_error = true;
+            self.status = format!(
+                "{} · {} · {}",
+                self.snapshot.active_source.live_label(),
+                self.snapshot.source_detail,
+                hint
+            )
+            .into();
+            return outcome;
+        }
+        self.status_error = self.snapshot.active_source.needs_non_live_banner();
+        let mut status = format!(
+            "tick #{} · {} · mode={} | ↑{} ↓{} B/s · {} conns · {} logs · {} rules",
             self.snapshot.tick,
-            self.snapshot.active_source.as_str(),
+            self.snapshot.active_source.live_label(),
             self.snapshot.proxy_mode.as_str(),
             self.snapshot.up_rate,
             self.snapshot.down_rate,
             self.snapshot.connections.len(),
             self.snapshot.logs.len(),
             self.snapshot.rules.len(),
-            self.regions.count(RegionKind::Vitals),
-            self.regions.count(RegionKind::TableBody),
-            self.regions.count(RegionKind::Navigation),
-        )
-        .into();
+        );
+        if self.snapshot.connections_capped {
+            status.push_str(&format!(
+                " · conns capped {}/{}",
+                CONNECTIONS_CAP, self.snapshot.connections_total
+            ));
+        }
+        if self.snapshot.delay_leaf_capped {
+            status.push_str(&format!(
+                " · delay leaf {}/{}",
+                self.snapshot.delay_leaf_tested, self.snapshot.delay_leaf_total
+            ));
+        }
+        if self.snapshot.debug_overlay {
+            status.push_str(&format!(
+                " | vitals={} table={} nav={}",
+                self.regions.count(RegionKind::Vitals),
+                self.regions.count(RegionKind::TableBody),
+                self.regions.count(RegionKind::Navigation),
+            ));
+        }
+        self.status = status.into();
         outcome
     }
 
@@ -590,6 +619,11 @@ impl Render for Desktop {
             .text_size(px(font_size()))
             .line_height(relative(line_height_factor()))
             .child(self.render_toolbar(p, cx))
+            .when(
+                self.snapshot.active_source.needs_non_live_banner()
+                    || self.snapshot.fetch_err_hint().is_some(),
+                |el| el.child(self.render_data_signal_banner(p)),
+            )
             .child(
                 div()
                     .flex()
@@ -617,7 +651,13 @@ impl Render for Desktop {
 impl Desktop {
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let debug = self.snapshot.debug_overlay;
-        let src_label = format!("{} · click to cycle", self.snapshot.active_source.as_str());
+        let non_live = self.snapshot.active_source.needs_non_live_banner();
+        let live_label = self.snapshot.active_source.live_label();
+        let src_label = if debug {
+            format!("{live_label} · click to cycle")
+        } else {
+            live_label.to_string()
+        };
         let current_mode = self.snapshot.proxy_mode;
         div()
             .id("region-toolbar")
@@ -641,7 +681,8 @@ impl Desktop {
                             .text_color(p.accent)
                             .child("Clash Verge × Argus"),
                     )
-                    .when(debug, |el| {
+                    // 非 live（stub / Auto→fallback）始终显示；debug 时可点击切换数据源。
+                    .when(non_live || debug, |el| {
                         el.child(
                             div()
                                 .id("btn-data-source")
@@ -651,22 +692,22 @@ impl Desktop {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
                                 .text_xs()
-                                .bg(p.hover)
-                                .text_color(if self.snapshot.stub {
-                                    p.warning
-                                } else {
-                                    p.upload
-                                })
+                                .when(debug, |el| el.cursor_pointer())
+                                .bg(if non_live { p.warning } else { p.hover })
+                                .text_color(if non_live { p.on_accent } else { p.upload })
+                                .border_1()
+                                .border_color(if non_live { p.warning } else { p.stroke })
                                 .child(src_label)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.cycle_data_source();
-                                        cx.notify();
-                                    }),
-                                ),
+                                .when(debug, |el| {
+                                    el.on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.cycle_data_source();
+                                            cx.notify();
+                                        }),
+                                    )
+                                }),
                         )
                     })
                     .child(
@@ -895,6 +936,46 @@ impl Desktop {
                             .child(format!("↓ {down}")),
                     ),
             )
+    }
+
+    /// Auto→fallback / forced stub / API err：顶栏下方一条非 live 信号，避免 stub 列表像真数据。
+    fn render_data_signal_banner(&self, p: Palette) -> impl IntoElement {
+        let non_live = self.snapshot.active_source.needs_non_live_banner();
+        let fetch = self.snapshot.fetch_err_hint();
+        let text = if let Some(err) = fetch {
+            if non_live {
+                format!(
+                    "{} · {} · {err}",
+                    self.snapshot.active_source.live_label(),
+                    self.snapshot.source_detail
+                )
+            } else {
+                format!("API · {err}")
+            }
+        } else if self.snapshot.active_source == cvau_host::ActiveSource::FallbackStub {
+            format!(
+                "OFFLINE · fallback stub（非 live Mihomo）· {}",
+                self.snapshot.source_detail
+            )
+        } else {
+            format!(
+                "STUB · demo data（非 live）· {}",
+                self.snapshot.source_detail
+            )
+        };
+        div()
+            .id("data-signal-banner")
+            .w_full()
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .bg(p.layer_strong)
+            .border_b_1()
+            .border_color(p.warning)
+            .text_xs()
+            .text_color(p.warning)
+            .child(text)
     }
 
     /// D4c：默认概况带（上行/下行速率）——与侧栏读同一 snapshot。
@@ -1365,6 +1446,25 @@ impl Desktop {
                                 total,
                                 self.snapshot.proxy_mode.as_str()
                             )))
+                            .when(self.snapshot.delay_leaf_capped, |el| {
+                                el.child(
+                                    div()
+                                        .id("badge-delay-leaf-capped")
+                                        .h(px(control::HEIGHT_SMALL))
+                                        .px(px(control::PAD_X_SMALL))
+                                        .rounded(px(radius::CONTROL))
+                                        .flex()
+                                        .items_center()
+                                        .bg(p.warning)
+                                        .text_color(p.on_accent)
+                                        .text_xs()
+                                        .child(format!(
+                                            "叶截断 {}/{}",
+                                            self.snapshot.delay_leaf_tested,
+                                            self.snapshot.delay_leaf_total
+                                        )),
+                                )
+                            })
                             .child({
                                 let delay = self.host.delay_test_progress();
                                 let running = delay.running;
@@ -1387,17 +1487,39 @@ impl Desktop {
                             }),
                     ),
             )
+            .when_some(self.snapshot.proxies_fetch_err.clone(), |el, err| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.warning)
+                        .child(format!("proxies keep-last · {err}")),
+                )
+            })
+            .when_some(self.snapshot.mode_fetch_err.clone(), |el, err| {
+                el.child(div().text_xs().text_color(p.warning).child(err))
+            })
             .child({
                 let delay = self.host.delay_test_progress();
                 div()
                     .text_xs()
-                    .text_color(if delay.running { p.accent } else { p.ink_3 })
+                    .text_color(if delay.running {
+                        p.accent
+                    } else if delay.leaf_capped || self.snapshot.delay_leaf_capped {
+                        p.warning
+                    } else {
+                        p.ink_3
+                    })
                     .child(if delay.running {
                         if delay.cancel_requested {
                             format!("{} · 点取消后组间停止", delay.label())
                         } else {
                             format!("{} · 再点可取消", delay.label())
                         }
+                    } else if self.snapshot.delay_leaf_capped {
+                        format!(
+                            "上次测速叶节点已截断 {}/{} · 点击行选节点",
+                            self.snapshot.delay_leaf_tested, self.snapshot.delay_leaf_total
+                        )
                     } else if self.snapshot.debug_overlay {
                         "点击行选节点 · 测速后台并行（≤6）· GET /group|proxies/.../delay".into()
                     } else {
@@ -1498,24 +1620,48 @@ impl Desktop {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("Connections"),
                     )
-                    .child(div().text_xs().text_color(p.ink_3).child(
-                        if self.snapshot.debug_overlay {
-                            format!(
-                                "virtual {}–{} / {} · {}",
-                                window.first.saturating_add(1).min(total.max(1)),
-                                window.end(),
-                                total,
-                                self.snapshot.active_source.as_str()
-                            )
-                        } else {
-                            format!(
-                                "{}–{} / {}",
-                                window.first.saturating_add(1).min(total.max(1)),
-                                window.end(),
-                                total
-                            )
-                        },
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(p.ink_3).child(
+                                if self.snapshot.debug_overlay {
+                                    format!(
+                                        "virtual {}–{} / {} · {}",
+                                        window.first.saturating_add(1).min(total.max(1)),
+                                        window.end(),
+                                        total,
+                                        self.snapshot.active_source.live_label()
+                                    )
+                                } else {
+                                    format!(
+                                        "{}–{} / {}",
+                                        window.first.saturating_add(1).min(total.max(1)),
+                                        window.end(),
+                                        total
+                                    )
+                                },
+                            ))
+                            .when(self.snapshot.connections_capped, |el| {
+                                el.child(
+                                    div()
+                                        .id("badge-conns-capped")
+                                        .h(px(control::HEIGHT_SMALL))
+                                        .px(px(control::PAD_X_SMALL))
+                                        .rounded(px(radius::CONTROL))
+                                        .flex()
+                                        .items_center()
+                                        .bg(p.warning)
+                                        .text_color(p.on_accent)
+                                        .text_xs()
+                                        .child(format!(
+                                            "截断 {CONNECTIONS_CAP}/{}",
+                                            self.snapshot.connections_total
+                                        )),
+                                )
+                            }),
+                    ),
             )
             .child(connection_header(p))
             .child(
@@ -1709,6 +1855,14 @@ impl Desktop {
                                     )
                                 },
                             ))
+                            .when_some(self.snapshot.rules_fetch_err.clone(), |el, err| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.warning)
+                                        .child(format!("keep-last · {err}")),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("btn-rules-external-edit")
