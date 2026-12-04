@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.20 — Traffic/logs fixed-capacity ring buffer（#50）
+
+基线：`54135c9` · 2026-12-04 · Home（light）· stub · Asia/Taipei
+
+![v0.1.20 Home light](screenshots/v0.1.20.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+`RingBuffer` 固定容量覆盖最旧样本：`RATE_HISTORY_CAP=60`、`LOGS_CAP=500`、region reasons=32；`CONNECTIONS_CAP=512` 仍为快照 truncate。无界 `Vec`/`drain` 增长路径收束。
+
 ## v0.1.19 — Memory leak fix（sparkline GPUI image/atlas）（#47–#48）
 
 基线：`fff3a4f` · 2026-12-03 · Home（light）· stub · Asia/Taipei
