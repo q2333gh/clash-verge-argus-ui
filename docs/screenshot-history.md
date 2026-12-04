@@ -4,6 +4,16 @@
 
 当前主图（README 引用）：[`docs/screenshots/latest.png`](screenshots/latest.png)
 
+## v0.1.23 — Stub / cap / API-err signals（#55）
+
+基线：`4eec42c` · 2026-12-04 · Home（light）· stub · Asia/Taipei
+
+![v0.1.23 Home light](screenshots/v0.1.23.png)
+
+同帧副本：[`latest.png`](screenshots/latest.png)
+
+Axis 3 S1：`STUB · demo` 工具栏 chip + 顶栏非 live banner；`CONNECTIONS_CAP` / `DELAY_TEST_LEAF_CAP` 截断时 warning badge；proxies/rules/mode fetch `Err` → keep-last + 状态串（不再 silent stub 注入）。
+
 ## v0.1.20 — Traffic/logs fixed-capacity ring buffer（#50）
 
 基线：`54135c9` · 2026-12-04 · Home（light）· stub · Asia/Taipei
